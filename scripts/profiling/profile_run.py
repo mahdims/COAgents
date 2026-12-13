@@ -64,6 +64,9 @@ def main() :
     from HyperHeuristic import HyperHeuristic
     # Moves are applied through the problem adapter on newer checkouts
     MOVESmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "applyHeuristics") else HHmod
+    # The jump lives in the problem module on newer checkouts
+    JUMPmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "E2E_heatmap_function") else HHmod
+    JumpCls = getattr(JUMPmod, "VRPHeatmapModule", HyperHeuristic)
     from InstanceReader import InstanceReader
     from inferance import build_load_model, build_load_E2E_model, deploy_model, resolve_device
 
@@ -99,11 +102,11 @@ def main() :
         return wrapper
 
     HHmod.model_inference     = timed("nsa_msa_inference", HHmod.model_inference, sync=True)
-    HHmod.E2E_model_inference = timed("jump_inference",    HHmod.E2E_model_inference, sync=True)
+    JUMPmod.E2E_model_inference = timed("jump_inference",  JUMPmod.E2E_model_inference, sync=True)
 
     # The jump step prepares the heat-map inference once and then asks for the
     # heat-maps it needs; both parts count as jump inference, as one call.
-    prepare_heatmaps = timed("jump_inference", HHmod.E2E_heatmap_function, sync=True)
+    prepare_heatmaps = timed("jump_inference", JUMPmod.E2E_heatmap_function, sync=True)
     def timed_heatmap_function(*a, **k) :
         (n_solutions, heatmaps) = prepare_heatmaps(*a, **k)
         def timed_heatmaps(rows) :
@@ -114,11 +117,11 @@ def main() :
             peak_dev[0] = max(peak_dev[0], dev_mem())
             return r
         return (n_solutions, timed_heatmaps)
-    HHmod.E2E_heatmap_function = timed_heatmap_function
+    JUMPmod.E2E_heatmap_function = timed_heatmap_function
     MOVESmod.applyHeuristics  = timed("local_search_heuristics", MOVESmod.applyHeuristics)
     HyperHeuristic.predictMove = timed("predictMove_total", HyperHeuristic.predictMove)
-    HyperHeuristic.predictJump = timed("predictJump_total", HyperHeuristic.predictJump)
-    HyperHeuristic.predictBeam = timed("predictBeam_total", HyperHeuristic.predictBeam)
+    JumpCls.predictJump = timed("predictJump_total", JumpCls.predictJump)
+    JumpCls.predictBeam = timed("predictBeam_total", JumpCls.predictBeam)
 
     # ---- load models ---------------------------------------------------
     gpu_id = -1 if dev_kind == "cpu" else 0

@@ -85,3 +85,16 @@ class ProblemAdapter(abc.ABC) :
 
     def loop_defaults(self) -> typing.Dict[ str, int ] :
         return { "stagnation" : 12, "basin_size" : 96, "n_basins" : 32 }
+
+
+class ProblemModule(abc.ABC) :
+    """The jump: how the search leaves a basin. It may hold a trained or frozen
+    network. It sees the whole history and returns the next starting solution."""
+
+    def prepare(self) -> None :
+        """Called once at the start of a solve, before the warm start."""
+
+    @abc.abstractmethod
+    def jump(self, history, best_code, iteration : int, n_jumps : int, rng) -> typing.Tuple[ typing.Any, str ] :
+        """Return (solution, kind). best_code is the stored code of the best solution
+        found so far; kind names the branch taken, for logging only."""

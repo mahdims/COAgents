@@ -64,8 +64,10 @@ def solve(job) :
     inst.setDistanceType(True) ; inst.read() ; inst.BuildPyVRPData()
     alg = HyperHeuristic(inst, problem_type=a["problem_type"], model=model, modelE2E=modelE2E, device_id=-1, verbose=False)
     for (k, v) in attrs.items() :
-        assert hasattr(alg, k), f"HyperHeuristic has no attribute {k}"
-        setattr(alg, k, v)
+        # Jump options live on the jump module on newer checkouts
+        target = alg.module if hasattr(getattr(alg, "module", None), k) else alg
+        assert hasattr(target, k), f"neither HyperHeuristic nor its jump module has attribute {k}"
+        setattr(target, k, v)
     alg.setDelta(0.025) ; alg.setTimeLimit(a["time_limit"]) ; alg.setIterLimit(a["iters"])
     alg.setSeed(a["seed"]) ; alg.setOutput(False)
     t0 = time.perf_counter()
