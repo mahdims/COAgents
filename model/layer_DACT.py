@@ -7,6 +7,10 @@ from torch.nn.modules.module import Module
 from datastructures import Sample, VRP_MAX_NODES, VRP_MAX_DUMMY_DEPOTS
 # Adapted from https://github.com/yining043/VRP-DACT/blob/new_version/nets/graph_layers.py
 
+# Node pairs per solution scored together by DACTDecoder at inference (instances with more
+# than about 512 nodes are scored in row slices, which bounds the N x N temporaries)
+DECODER_TARGET_PAIRS = 2**18
+
 class MultiHeadDACAttention(nn.Module):
     def __init__(
         self,
@@ -347,13 +351,26 @@ class DACTDecoder(nn.Module):
         h_node_refined = self.project_node_node(h_em) + self.project_graph_node(h_em.max(1)[0])[:, None, :].expand(batch_size, graph_size, 2*self.vn_dim)
         h_pos_refined = self.project_node_pos(pos_em) + self.project_graph_pos(pos_em.max(1)[0])[:, None, :].expand(batch_size, graph_size, 2*self.vp_dim)
         
-        # MHC sublayer
-        compatibility                      = torch.zeros((batch_size, graph_size, graph_size, self.n_heads * 2), device = h_node_refined.device)
-        compatibility[:,:,:,:self.n_heads] = self.compater_pos(h_pos_refined).permute(1,2,3,0)
-        compatibility[:,:,:,self.n_heads:] = self.compater_node(h_node_refined).permute(1,2,3,0)
-        # FFA sublater
-        FFA_out = self.value_head(compatibility).squeeze(-1)
-        Y = self.C*torch.tanh(FFA_out)
+        # MHC and FFA sublayers. The score of pair (i, j) depends only on the refined
+        # embeddings of i and j, so at inference on large instances the rows are scored in
+        # slices that keep the [rows, N, 2 heads] tensor and the MLP's hidden layers small.
+        # Slicing changes float rounding (about 1e-6), so it only starts above
+        # DECODER_TARGET_PAIRS node pairs per solution and depends on N only.
+        rows = graph_size if (self.training or graph_size * graph_size <= DECODER_TARGET_PAIRS) else max(1, DECODER_TARGET_PAIRS // graph_size)
+        Y = None
+        for start in range(0, graph_size, rows) :
+            stop = min(graph_size, start + rows)
+            compatibility                      = torch.zeros((batch_size, stop - start, graph_size, self.n_heads * 2), device = h_node_refined.device)
+            compatibility[:,:,:,:self.n_heads] = self.compater_pos(h_pos_refined[:, start : stop], h_pos_refined).permute(1,2,3,0)
+            compatibility[:,:,:,self.n_heads:] = self.compater_node(h_node_refined[:, start : stop], h_node_refined).permute(1,2,3,0)
+            FFA_out = self.value_head(compatibility).squeeze(-1)
+            if rows >= graph_size :
+                Y = self.C*torch.tanh(FFA_out)
+                break
+            if Y is None :
+                Y = torch.empty((batch_size, graph_size, graph_size), dtype=FFA_out.dtype, device=FFA_out.device)
+            Y[:, start : stop] = self.C*torch.tanh(FFA_out)
+            del compatibility, FFA_out
                 
         # Create node mask (dummy depots except real depot)
         #mask = torch.zeros(graph_size, dtype=torch.bool, device=h_node_refined.device)
