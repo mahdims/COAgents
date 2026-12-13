@@ -32,8 +32,9 @@ COAgents memory budget it would address and records the evidence each paper give
   combinatorial optimization + scale, learning to search + routing, improvement
   heuristics, linear attention + routing, time windows + large-scale, memory-augmented
   search), plus web searches for conference papers without preprints. All arXiv IDs were
-  checked against the arXiv API; authors, years and venues in `papers.md` come from that
-  metadata, not from memory.
+  checked against the arXiv API. `papers.md` now indexes this review's papers together
+  with those of [neural-co-review.md](neural-co-review.md); its years and venues follow
+  the conventions described there (venue year, not first-preprint year).
 - **Coverage.** 59 arXiv papers plus one NeurIPS 2026 paper without a preprint (LSSL).
   Older anchors (DACT 2021, L2D 2021, N2S 2022, gradient checkpointing 2016,
   FlashAttention-2 2023, Exphormer/SGFormer 2023) are included because COAgents uses or
