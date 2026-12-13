@@ -227,6 +227,50 @@ def E2E_model_inference(test_samples : typing.List[Sample], model : th.nn.Module
     return outputs.detach().cpu().numpy()
 
 
+def E2E_heatmap_function(sample : Sample, model : th.nn.Module, device_ids : typing.List[ int ] = [-1,]
+                         ) -> typing.Tuple[ int, typing.Callable[ [typing.Sequence[ int ]], np.ndarray ] ] :
+    """
+    Prepare heat-map inference for one history sample.
+
+    Runs the solution-mixing part of the model once and returns (S, heatmaps),
+    where heatmaps(rows) gives the heat-maps of the listed solutions as an array
+    [len(rows), l * l]. They match the same rows of E2E_model_inference, but the
+    N x N tensors are only built for the requested solutions.
+    """
+    device = resolve_device(device_ids[0])
+    model.eval()
+    with th.no_grad():
+        batch = Sample(
+            n = th.from_numpy(sample.n).to(device=device),
+            m = th.from_numpy(sample.m).to(device=device),
+            l = th.from_numpy(sample.l).to(device=device),
+            s = sample.s,
+            u_dim = sample.u_dim,
+            v_dim = sample.v_dim,
+            u = th.from_numpy(sample.u.copy()).to(device=device),
+            v = th.from_numpy(sample.v.copy()).to(device=device),
+            e = th.from_numpy(sample.e.copy()).to(device=device),
+            i_ptr = None, n_arr = None, g_dst = None, m_bst = None, t = None,
+        )
+        (v0, layers) = model.forward_backbone(batch)
+
+    def heatmaps(rows : typing.Sequence[ int ]) -> np.ndarray :
+        with th.no_grad():
+            return th.sigmoid(model.forward_rows(v0, layers, list(rows))).cpu().numpy()
+
+    return (v0.shape[0], heatmaps)
+
+
+def heatmap_chunk_size(n_nodes : int, n_references : int = 1, budget : int = 2**26) -> int :
+    """
+    Number of solutions whose heat-maps are computed and scored together.
+
+    Keeps the largest temporaries (the decoder tensors, about 96 floats per node
+    pair, and the selector's per-reference products) near `budget` floats.
+    """
+    return max(1, budget // (n_nodes * n_nodes * max(96, n_references)))
+
+
 def get_instance_settings(param):
     graph_size  = param.nNodes
     N_dems = param.getDemand()
