@@ -16,7 +16,7 @@ Variants (same instances, same seeds, fixed iteration budget, no early stop):
 
 Usage (repo root):
     python scripts/profiling/ab_moves_input.py -n 16 --procs 8 --out ab_moves.json
-Slurm arrays: `--task i --ntasks n` runs every n-th (instance, seed, variant) job,
+Slurm arrays: `--task i --ntasks n` runs every n-th (instance, seed) pair with all its variants,
 `--seeds 2` runs each instance with several seeds, `--device cuda` runs on the GPU.
 Every job gets a fresh process, so variant patches never leak between jobs.
 A variant name ending in `_rep` (e.g. `stock_rep`) runs exactly like its base and is used
@@ -59,7 +59,6 @@ def worker(job):
     traj, best, t_start = [], [float("inf")], [None]
     upd = P.HISTmod.HistoryHH.update
     def update_logged(self, vertex, heuristic, sample):
-        if t_start[0] is None: t_start[0] = time.perf_counter()
         c = float(sample.u[0, 0])
         if c < best[0]:
             best[0] = c
@@ -68,6 +67,11 @@ def worker(job):
         return upd(self, vertex, heuristic, sample)
     traj_calls = []
     P.HISTmod.HistoryHH.update = update_logged
+    solve = HHmod.HyperHeuristic.solve
+    def solve_clocked(self, *args, **kw):   # trajectory times count from solve entry, like `wall`
+        t_start[0] = time.perf_counter()
+        return solve(self, *args, **kw)
+    HHmod.HyperHeuristic.solve = solve_clocked
     if variant.endswith("active"):
         full_inference = HHmod.model_inference
         def active_inference(batches, model, device_ids=None):
@@ -116,9 +120,12 @@ if __name__ == "__main__":
     ap.add_argument("--ntasks", type=int, default=1)
     ap.add_argument("--out", default="ab_moves.json")
     a = ap.parse_args()
-    jobs = [(k, sd, v, a) for k in range(a.first, a.first + a.n_instances)
-            for sd in range(a.seeds) for v in a.variants.split(",")]
-    jobs = jobs[a.task::a.ntasks]
+    # Shard (instance, seed) pairs, then run every variant of a pair in the same task, so the
+    # variants of a pair share hardware; alternate the variant order between pairs.
+    pairs = [(k, sd) for k in range(a.first, a.first + a.n_instances) for sd in range(a.seeds)]
+    variants = a.variants.split(",")
+    jobs = [(k, sd, v, a) for i, (k, sd) in enumerate(pairs[a.task::a.ntasks])
+            for v in (variants if i % 2 == 0 else variants[::-1])]
     if os.path.exists(a.out):   # resume: skip jobs already in the output file
         with open(a.out) as f:
             done = {(r["instance"], r["seed_id"], r["variant"]) for r in json.load(f)["results"]}
