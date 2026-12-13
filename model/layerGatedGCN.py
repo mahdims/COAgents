@@ -1,5 +1,5 @@
 import torch as th
-from rowwise import apply_rowwise
+from rowwise import apply_rowwise, pooled_rowwise, rowwise_rows
 import typing
 
 from collections import OrderedDict
@@ -102,7 +102,13 @@ class GatedGCNLayer(th.nn.Module) :
 
         # Construct global embedding z with 1D convolution inside the solutions
         # (n may be a host tensor while u and v are on the device: it is only used for sizes)
-        z = self.conv1D(n, l,  u, v, self.Z, sc_indx=sc_indx)
+        if self.training :
+            z = self.conv1D(n, l,  u, v, self.Z, sc_indx=sc_indx)
+        else :
+            # Same sums, without the [S*l, u+v] input and the hidden layer of Z for all rows at once
+            Z = self.Z
+            z = pooled_rowwise(lambda x : th.nn.functional.gelu(Z.forward(x)), u, v, l, sc_indx,
+                               th.zeros(int(n.sum()), self.z_dim, dtype=v.dtype, device=v.device)) / float(l)
 
         # Message passing
         h_z     = self.H.forward(v)
@@ -118,8 +124,16 @@ class GatedGCNLayer(th.nn.Module) :
         h_z_new = th.zeros(h_z.shape[0] // l, l * h_z.shape[-1], dtype=h_z.dtype, device=h_z.device)
         # The gate of an edge multiplies every node row of the neighbouring solution (broadcast over the l rows)
         h_z_sol = h_z.view(-1, l, h_z.shape[-1])
-        h_z_new.index_add_(0, e[:, 0], (h_z_sol[e[:, 1]] * etag_ji.unsqueeze(1)).view(-1, l * h_z.shape[-1]))
-        h_z_new.index_add_(0, e[:, 1], (h_z_sol[e[:, 0]] * gate_ij.unsqueeze(1)).view(-1, l * h_z.shape[-1]))
+        # At inference the edges are added in slices (same order), so the gathered messages
+        # exist for about a thousand node rows at a time
+        edges = max(1, e.shape[0]) if self.training else rowwise_rows(l, h_z.device) // l
+        for start in range(0, e.shape[0], edges) :
+            es = e[start : start + edges]
+            h_z_new.index_add_(0, es[:, 0], (h_z_sol[es[:, 1]] * etag_ji[start : start + edges].unsqueeze(1)).view(-1, l * h_z.shape[-1]))
+        for start in range(0, e.shape[0], edges) :
+            es = e[start : start + edges]
+            h_z_new.index_add_(0, es[:, 1], (h_z_sol[es[:, 0]] * gate_ij[start : start + edges].unsqueeze(1)).view(-1, l * h_z.shape[-1]))
+        del h_z_sol
 
         # Normalization
         h_z_new = self.bn_node_h(h_z_new.view(-1, h_z.shape[-1]))
@@ -128,7 +142,13 @@ class GatedGCNLayer(th.nn.Module) :
 
         # 1D de-convolution withing the solutions
         u_new = self.U.forward(z + th.zeros_like(z).index_add(0, sc_indx, h_z_new) / float(l))
-        v_new = apply_rowwise(self.V, h_z + h_z_new, l)
+        if self.training :
+            v_new = apply_rowwise(self.V, h_z + h_z_new, l)
+        else :
+            # h_z_new + h_z equals h_z + h_z_new; the sum is formed in place of h_z_new
+            del u, v, z
+            h_z_new.add_(h_z) ; del h_z
+            v_new = apply_rowwise(self.V, h_z_new, l) ; del h_z_new
 
         # Normalization
         u_new = self.bn_node_u(u_new)

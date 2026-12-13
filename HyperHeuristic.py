@@ -305,6 +305,8 @@ class HyperHeuristic(Algorithm):
         local_area = data.n[:-1].sum()
         sol_id = np.argmin(self.history.get_cost(len(self.history) - 1))
         pa = heatmaps([int(local_area + sol_id),])[0].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
+        # The backbone outputs held by heatmaps are not needed during the beam search
+        del heatmaps, data
         # Run the constrained beam search on the most mutated routes
         (cost, t_new) = self.beam.constrained_partial_beam_search_vrp(pa, t)
         assert (1 + t_new.size - (t_new == t_new[0]).sum() == self.history.NUMBER_NODES).item() , "Inconsistent route generated in the cnstrained beam search"
@@ -328,6 +330,7 @@ class HyperHeuristic(Algorithm):
             # Strategy 1. Jump *from* the local minimum
             sol_id = np.argmin(self.history.get_cost(len(self.history) - 1))
             prediction = heatmaps([int(local_area + sol_id),])[0].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
+            del heatmaps
         else                        : # Hellinger selector
             # Strategy 2. Jump *into* the most diverse proposal
             # Stage 2.1. Create matrices for all discovered minimims
@@ -348,6 +351,7 @@ class HyperHeuristic(Algorithm):
             # Shared edges are counted in float: a uint8 product wraps above 255 edges
             ref_float = reference_solutions.astype(np.float32)
             cos_similarity = (ref_float @ ref_float.T) / ref_norm
+            del ref_float
             w_k  = 1. / (1.e-8 + cos_similarity.sum(axis=1))
             # Stage 2.3. Compute generalized weighted Hellinger distances
             # For each entry (i,j) in the adjacency matrices:
@@ -366,18 +370,26 @@ class HyperHeuristic(Algorithm):
                 candidates = list(range(n_solutions))
             # The heat-maps are scored a few solutions at a time and only the most distant one is kept.
             # The distance formula is the one used for the full set, applied per chunk.
+            # Each reference is applied in turn, so the temporaries are [chunk, N*N] rather than
+            # [chunk, references, N*N]; every sum runs over the same values in the same order.
             chunk = heatmap_chunk_size(self.history.NUMBER_NODES, len(self.history))
             best_distance = None ; prediction = None
             for start in range(0, len(candidates), chunk) :
                 predictions = heatmaps(candidates[start : start + chunk])
-                term_ones  = ((1. - np.sqrt(     predictions[:, np.newaxis, :])) * ( reference_solutions[np.newaxis, :, :])).sum(axis=-1)
-                term_zeros = ((1. - np.sqrt(1. - predictions[:, np.newaxis, :])) * (complement[np.newaxis, :, :])).sum(axis=-1)
+                miss_one  = 1. - np.sqrt(     predictions)
+                miss_zero = 1. - np.sqrt(1. - predictions)
+                term_ones  = np.empty((len(predictions), len(reference_solutions)), dtype=np.result_type(miss_one, reference_solutions))
+                term_zeros = np.empty_like(term_ones)
+                for r in range(len(reference_solutions)) :
+                    term_ones[:, r]  = (miss_one  * reference_solutions[r]).sum(axis=-1)
+                    term_zeros[:, r] = (miss_zero * complement[r]).sum(axis=-1)
                 hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
                 # Stage 2.4. Form the most diverse solution (first maximum, as np.argmax over all solutions)
                 k = np.argmax(hellinger_distance)
                 if best_distance is None or hellinger_distance[k] > best_distance :
                     best_distance = hellinger_distance[k]
                     prediction = predictions[k].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES).copy()
+            del heatmaps
 
         sol = Solution(self.instance)
         sol.setRandom(self.rand)
