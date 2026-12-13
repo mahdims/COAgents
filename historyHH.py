@@ -270,7 +270,7 @@ class HistoryHH(list):
             if len(self) : # Purge the local search graph if there is any
                 self[-1] = purge_sample(self[-1])
             if len(self) > self.MAX_SAMPLES :
-                del self[np.argmax(self.get_cost()) < self[0].n[0]] # We should preserve the sample with the best local minimum found so far
+                del self[int(np.argmax(self.get_cost()) < self[0].n[0])] # We should preserve the sample with the best local minimum found so far
             if len(sample.t.shape) == 1 : sample.t = sample.t[np.newaxis, :]
             self.append(sample)
         else                              : # The heuristic is a local search step

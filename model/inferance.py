@@ -15,6 +15,23 @@ import math
 BASEDIR = path.abspath(path.dirname(__file__))
 
 
+def resolve_device(device_id : int) -> th.device :
+    """Map an integer device id to a torch device.
+
+    -1 -> CPU. A non-negative id -> that CUDA GPU when CUDA is available,
+    otherwise Apple MPS when available, otherwise CPU. The environment
+    variable COAGENTS_DEVICE (cpu | mps | cuda) overrides the choice.
+    """
+    forced = os.environ.get("COAGENTS_DEVICE", "").strip().lower()
+    if forced == "cpu" or (not forced and device_id == -1) :
+        return th.device('cpu')
+    if forced in ("", "cuda") and th.cuda.is_available() :
+        return th.device('cuda', max(device_id, 0))
+    if forced in ("", "mps") and th.backends.mps.is_available() :
+        return th.device('mps')
+    return th.device('cpu')
+
+
 def remove_module(state_dict):
     if list(state_dict.keys())[0].startswith("module."):
         # print("Detected 'module.' prefix in state_dict keys. Removing prefix for compatibility.")
@@ -73,7 +90,7 @@ def model_inference(inference_batches : typing.List[ Sample ], model: th.nn.Modu
             batch_devices = []
             i_max = min(len(inference_batches), i + len(device_ids))
             for (device_id, bid) in enumerate(range(i, i_max)) :
-                device = th.device('cpu') if device_id == -1 else th.device('cuda', device_ids[device_id])
+                device = resolve_device(device_ids[device_id])
                 batch_devices.append( Sample (
                     n = th.from_numpy(inference_batches[bid].n).to(device=device),
                     m = th.from_numpy(inference_batches[bid].m).to(device=device),
@@ -173,8 +190,7 @@ def build_load_E2E_model(path_checkpoint : str) -> th.nn.Module :
 
 # Deploy the move model at device (device_id == -1 means cpu)
 def deploy_model(model : th.nn.Module, device_id : int = -1) -> th.nn.Module :
-    if device_id != -1 :
-        model.to(th.device('cuda', device_id))
+    model.to(resolve_device(device_id))
     return model
 
 def E2E_model_inference(test_samples : typing.List[Sample], model : th.nn.Module, device_ids : typing.List[ int ] = [-1,]) -> th.Tensor :
@@ -182,7 +198,7 @@ def E2E_model_inference(test_samples : typing.List[Sample], model : th.nn.Module
     Perform inference on a list of test samples using the trained model.
     """
 
-    device = th.device('cpu') if device_ids[0] == -1 else th.device('cuda', device_ids[0])
+    device = resolve_device(device_ids[0])
     model.eval()
 
     with th.no_grad():

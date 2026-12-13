@@ -1,12 +1,15 @@
 # Core
 torch==2.4.*
-numpy>=1.26
+# The code uses np.bool, which only exists again from NumPy 2.0
+numpy>=2.0,<2.3
 networkx>=3.2
 pandas>=2.0
 h5py>=3.10
 
-# Local-search operators (Exchange(i,j), SWAP*, SwapTails, ...)
-pyvrp>=0.9
+# Local-search operators (Exchange(i,j), SWAP*, SwapTails, ...).
+# The code needs 0.11: depot time windows, list load_penalties and integer
+# coordinates. 0.10 lacks the first two; 0.12+ is untested.
+pyvrp==0.11.*
 
 # Imported by model/layerGraphEmbedding.py (positional encodings)
 torch_geometric>=2.5
