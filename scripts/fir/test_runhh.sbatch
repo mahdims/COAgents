@@ -1,6 +1,6 @@
 #!/bin/bash
 # Small end-to-end test of RunHH.py on Fir: one 50-customer VRPTW instance,
-# both learned models on a GPU slice.
+# both learned models on a GPU slice. Takes about 1 minute (16 s solve).
 # Submit from anywhere:  sbatch scripts/fir/test_runhh.sbatch
 # Override the instance: sbatch --export=ALL,DATA=MVMoE_data_50,INST=instance_3 scripts/fir/test_runhh.sbatch
 #SBATCH --account=def-reiwalt1
@@ -8,7 +8,7 @@
 #SBATCH --gpus=nvidia_h100_80gb_hbm3_1g.10gb:1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
-#SBATCH --time=00:45:00
+#SBATCH --time=00:15:00
 #SBATCH --output=%x_%j.out
 
 set -euo pipefail
