@@ -398,7 +398,9 @@ class HyperHeuristic(Algorithm):
             reference_solutions = reference_solutions.astype(np.uint8) # uint8 is for performance
             ref_norm = np.sqrt(np.sum(reference_solutions, axis=1, dtype=np.float32))
             ref_norm = np.clip(ref_norm[:, None] * ref_norm[None, :], 1e-8, None)
-            cos_similarity = (reference_solutions @ reference_solutions.T) / ref_norm
+            # Shared edges are counted in float: a uint8 product wraps above 255 edges
+            ref_float = reference_solutions.astype(np.float32)
+            cos_similarity = (ref_float @ ref_float.T) / ref_norm
             w_k  = 1. / (1.e-8 + cos_similarity.sum(axis=1))
             # Stage 2.3. Compute generalized weighted Hellinger distances
             # For each entry (i,j) in the adjacency matrices:
