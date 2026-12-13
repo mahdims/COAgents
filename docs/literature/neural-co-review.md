@@ -27,8 +27,8 @@ name of its local PDF. Search the CSV with `grep -i <keyword>` or filter on the
 above, the independent evaluations and benchmarks, and a targeted pass over learned
 operator selection, learned LNS and hyper-heuristics. Dropped: off-topic entries,
 duplicates, and application papers in non-CO venues. The index holds 270 papers: 56
-constructive, 36 MILP, 28 learning-to-search, 25 multi-task and generalization, 21
-sampling and unsupervised, 20 heatmap, 17 LLM program search, 17 evaluations and
+constructive, 36 MILP, 28 learning-to-search, 26 multi-task and generalization, 21
+sampling and unsupervised, 20 heatmap, 16 LLM program search, 17 evaluations and
 benchmarks, and smaller groups.
 
 **Verification.**
