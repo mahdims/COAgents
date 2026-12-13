@@ -39,8 +39,9 @@ COAgents memory budget it would address and records the evidence each paper give
   FlashAttention-2 2023, Exphormer/SGFormer 2023) are included because COAgents uses or
   directly competes with them.
 - **Reading depth.** Each catalogue entry is tagged:
-  - **[M]** method and scalability sections read;
-  - **[P]** abstract plus targeted passages on complexity, memory and sparsification;
+  - **[M]** abstract plus several longer excerpts of the method and scaling sections
+    (not a cover-to-cover read);
+  - **[P]** abstract plus short keyword passages on complexity, memory and sparsification;
   - **[A]** abstract only, or summary from prior familiarity with the paper.
 
   Numbers quoted in the text come from the papers' own abstracts or passages. Claims tagged
@@ -65,28 +66,35 @@ inference-speed workstream is profiling actual numbers.
 
 | Term | Where | What the code builds | Scaling |
 |---|---|---|---|
-| PSG caps | `HyperHeuristic.py:66-67` | `maxPSGsamples = 32` basins, `maxPSGsolutions = 96` solutions per basin (paper: 64) | up to S = 32 x 96 = 3072 solutions in one forward pass |
+| PSG caps | `HyperHeuristic.py:66-67`, `historyHH.py:123-147` | `maxPSGsamples = 32` basins, `maxPSGsolutions = 96` solutions per basin (paper: 64). On every jump the previous basin is purged to its root-to-best path (`purge_sample`), so only the active basin can hold up to 96 | S <= 96 + 31 p, where p is the root-to-best path length of an old basin (not measured yet); hard cap 3072 |
+| Which samples reach each network | `HyperHeuristic.py:293-302`, `:355-376`, `:427-432` | Moves model (`HeuristicNet`, every iteration): `history.sample()` converted to PSG2, which drops leaves reached by non-improving moves. Jump model (`E2ENet`, on jumps and beam steps): `history.sample()` with **all** basins; only one output row (`local_area + sol_id`) is used afterwards | the E2E cost scales with S, though one solution's output is consumed |
 | PSG attention | `model/layerMaskedBlockTransformer.py:81-94` | Dense `H x S x S` score matrix over **all** solutions of all basins, then masks the off-block entries with `-inf` | O(H S^2), where block-diagonal attention would be O(H sum_b n_b^2); the dense version is about 32x larger at the caps |
 | PSG value mixing | same file, line 107 | `einsum('h n m, h m l f -> n l h f')` with the dense S x S matrix over all N rows of every solution | O(H S^2 N F) compute |
-| E2E (DACT) encoder | `model/layer_DACT.py:157-172`, `:76-80` | `batch_size = sum(n)`: every PSG solution is a batch element; two N x N attention maps per head (node and positional aspect), 4 heads, 3 layers (`model/layerE2E.py:88-90`) | O(S x 2 x 4 x N^2) per layer |
+| E2E (DACT) encoder | `model/layer_DACT.py:157-172`, `:76-80` | Only in `E2ENet` (`HeuristicNet` has GGCN and transformer layers only, `model/model.py:4-9, 93-95`). `batch_size = sum(n)`: every PSG solution is a batch element; two N x N attention maps per head (node and positional aspect), 4 heads, 3 layers (`model/layerE2E.py:88-90`) | O(S x 2 x 4 x N^2) per layer |
 | Jump decoder | `model/layer_DACT.py:331-368` | `compatibility = zeros(sum(n), N, N, 2*heads)`, then an MLP over the last axis | O(S x N^2 x 8), for **every** PSG solution passed in, not one |
 | Node/move decoders | `model/model.py` | linear in S and N | small |
 
-Back-of-envelope size, fp32, one forward pass at the code's caps (S = 3072), N = 101:
-- dense PSG scores: 16 x 3072^2 x 4 B, about 0.6 GB per transformer layer (block-diagonal:
-  about 19 MB);
-- DACT attention maps: 3072 x 2 x 4 x 101^2 x 4 B, about 1 GB per layer;
-- jump-decoder compatibility tensor: 3072 x 101^2 x 8 x 4 B, about 1 GB.
+Back-of-envelope sizes, fp32, one inference forward pass, N = 101. S is not measured yet,
+so two values are shown: S = 700 (active basin of 96 plus 31 purged paths of about 20
+solutions, an assumed length) and the hard cap S = 3072.
 
-The last two grow with N^2. At N = 1000 each becomes roughly 100x larger, about 100 GB.
-Training also keeps these activations for the backward pass. These are upper bounds at
-the caps; whether inference passes the whole history or only the active basin to `E2ENet`
-should be confirmed against the profiling run.
+| Tensor | Formula | S = 700 | S = 3072 | Scaling with N |
+|---|---|---|---|---|
+| Dense PSG scores, per transformer layer | 16 x S^2 x 4 B | 31 MB | 0.6 GB (block-diagonal: 19 MB) | none |
+| DACT attention maps, per layer (x3 layers) | S x 2 x 4 x N^2 x 4 B | 0.23 GB | 1.0 GB | N^2 |
+| Jump-decoder compatibility tensor | S x N^2 x 8 x 4 B | 0.23 GB | 1.0 GB | N^2 |
+
+At realistic S the per-solution N^2 terms in the jump model dominate, not the PSG
+attention. At N = 1000 the two N^2 rows are about 100x larger: about 23 GB each at S = 700.
+Softmax copies and, in training, stored activations add to this. The dense-masked PSG
+attention matters only when the history is near its cap. The inference-speed smoke profile
+(`agents/workstreams/inference-speed/reports/raw/smoke_cpu.json`, VRPTW-100, CPU, 60
+iterations) records time, not memory, so none of these figures is measured yet.
 
 So COAgents has three quadratic axes, and the literature below is organised by them:
 
 - **(a) within a solution:** N^2 attention inside the DACT E2E module, once per PSG
-  solution;
+  solution passed to the jump model;
 - **(b) N x N output:** the jump decoder's edge-score tensor;
 - **(c) across solutions:** S^2 attention over the search history, made worse by dense
   masking.
@@ -223,9 +231,11 @@ segment-freezing has been tested on VRPTW.
   and supports online/offline adaptation. The paper reduces rollouts (n_s = 10) to save
   memory on pickup-and-delivery variants.
 - **NDS (TMLR 2025).** Neural deconstruction plus greedy insertion, wrapped in batched
-  simulated annealing over GPU augmentations. It trains to CVRP 1000 (sample size cut to
-  30 to fit memory) but could not train at 2000 because of memory. At 2000, inference
-  works with beam 16 and runs out of memory at beam 64.
+  simulated annealing over GPU augmentations; CVRP, VRPTW and PCVRP. Its own cost grows
+  slowly: 1000 customers need 61% more runtime and 23% more memory than 100. Its baseline
+  runs show where other methods hit memory limits: BQ beam search at 2000 customers works
+  with beam 16 but runs out of memory at beam 64; UDC needed sample size 30 to train at
+  1000 and could not be trained at 2000; NeuOpt training at larger sizes was impractical.
 - **LSSL (NeurIPS 2026).** A closed loop: a sparse-graph heatmap guides a classical search
   backend, and the backend's state is fed back to recondition the model and supervise
   training. Reported to CVRP10K and TSP100K. No preprint; details are from the NeurIPS
@@ -352,10 +362,11 @@ abstract or results.
   matrix per visited solution and, in the current code, attends densely across all of
   them. That is the main structural difference on axis (c).
 - **Where the memory actually goes** (Section 2). The paper presents the jump decoder as
-  the only N-dependent term. In the code, the DACT encoder and the jump decoder both run
-  per PSG solution, and the PSG attention is dense-then-masked across basins at a 96-node
-  cap, not 64. These code-level settings may explain more of the observed memory growth
-  than the architecture itself, and they should be confirmed against the profiler.
+  the only N-dependent term, run on one solution. In the code, the jump model's DACT
+  encoder and decoder both run on every solution in the history, and only one output row
+  is used. The PSG attention is dense-then-masked across basins with a 96-solution cap,
+  not 64. These code-level settings may explain more of the observed memory growth than
+  the architecture itself; peak memory has not been measured yet.
 - **Training signal.** COAgents is supervised against HGS-derived targets at N = 100.
   Several scaled methods remove the need for large-N labels: self-improvement (SIL,
   LocalEscaper's weak supervision), RL with sparse candidates (NDS, NICO), test-time
@@ -364,11 +375,13 @@ abstract or results.
 
 ## 7. Open questions for the synthesis step
 
-1. Does inference pass the whole PSG history (all basins) to `E2ENet`, or only the
-   selected solution? This decides whether axes (a) and (b) scale with S x N^2 or N^2.
-   Check `HyperHeuristic.py` and `model/inferance.py` with the profiler.
-2. Is the dense-masked PSG attention (`layerMaskedBlockTransformer.py`) the variant used
-   in the released checkpoints, or is the sparse `layerBlockTransformer.py` used anywhere?
+1. What are S and peak GPU memory in real runs? Section 2 shows that `E2ENet` receives
+   all basins and `HeuristicNet` receives PSG2, but the purged path lengths, and so S, are
+   unmeasured.
+2. Both networks import the dense-masked `MaskedBlockTransformer`; the sparse
+   `BlockTransformer` import is commented out in `model/layerE2E.py:8`. Were the released
+   checkpoints trained with the same layer, so that swapping attention implementations
+   needs retraining or only a numerically equivalent rewrite?
 3. Which COAgents moves (the 19 low-level heuristics) change only a local segment? That
    decides how much L2Seg/DRHG-style aggregation of unchanged segments could apply.
 4. For VRPTW, which candidate definition replaces spatial kNN (time-window-compatible
