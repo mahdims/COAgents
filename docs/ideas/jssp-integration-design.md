@@ -1,7 +1,7 @@
 # Bringing job shop scheduling into COAgents: integration and training design
 
-Status: draft for Mahdi's review, 2026-12-13, revised after an independent
-review. Companion to [jssp-readiness.md](jssp-readiness.md), which shows that
+Status: design agreed with Mahdi, 2026-12-13 (decisions in section 9),
+revised after an independent review. Companion to [jssp-readiness.md](jssp-readiness.md), which shows that
 no JSSP code exists yet. This note follows the three-layer split and the two
 invariants of the autoresearch design (`docs/autoresearch/design.md`
 section 4, on branch `autoresearch/design`, pending PR, not yet on main).
@@ -59,9 +59,11 @@ means trained checkpoints in the public repository, checked on GitHub on
 
 On licences: MIT code (`job_shop_lib`, the benchmark suite, NeuroLS) can be
 copied in. The four repositories with the trained JSSP models that matter most
-(L2D, L2S, TBGAT, SLIM) publish no licence. Their weights can be downloaded
-for research runs, but should not be committed to this repository or released
-with it. Before publishing, either ask the authors or retrain. See decision D3.
+(L2D, L2S, TBGAT, SLIM) publish no licence file. Mahdi decided (D3) that this is
+not a concern for this open-science project: their weights can be used in all
+runs, including published ones, and may be committed. The repository's
+lean-repo rule still applies to large files, so large checkpoints are fetched by
+a script rather than committed.
 
 The literature also says where JSSP search knowledge lives. Moves are defined
 on the critical path (N1, N4, N5, N6, N7), and their strength comes from tabu
@@ -206,7 +208,7 @@ clearly different character, built from the well-known JSSP neighbourhoods:
 | 5 | Job reinsertion: remove all operations of the job with the most critical operations, then reinsert them at their best positions | medium ruin and recreate | — |
 | 6 | Time-window ruin and recreate: free all operations that start in a random window of 20 % of the makespan, and rebuild them with FDD/MWKR | medium to large ruin and recreate | — |
 | 7 | Machine-block shuffle kick: random feasible swaps on two machines, then N5 descent | diversify | perturbation in iterated local search |
-| 8 | Frozen neural move (optional): apply L2S or TBGAT's top-ranked N5 swap repeatedly while it improves | learned intensification | L2S / TBGAT weights; excluded from published results until D3 is settled |
+| 8 | Frozen neural move (optional): apply L2S or TBGAT's top-ranked N5 swap repeatedly while it improves | learned intensification | L2S / TBGAT weights |
 
 Moves 0 to 3 need incremental head and tail updates to be fast enough. A
 Numba or vectorised NumPy evaluator is part of the adapter work. Move costs
@@ -396,12 +398,23 @@ bounds.
   evaluator. The evaluator for moves 0 to 3 needs Numba or vectorised NumPy.
 - **Little to learn.** If one move dominates everywhere, a learned move agent
   has nothing to choose. E2 checks this before any training cost is spent.
-- **Licences** of the frozen models (D3).
 - **Strong classical baselines.** Tabu search with N7 or path relinking is very
   strong on Taillard. Claims should be about learned control of search and
   about transfer, not about beating the best metaheuristics outright.
 
-## 9. Decisions for Mahdi
+## 9. Decisions
+
+Mahdi decided all four on 2026-12-13
+(`agents/decisions/2026-12-13_jssp-design.md`):
+
+- D1: JSSP first, FJSP later.
+- D2: Level 0 (frozen jump) for now. The autoresearch loop should revisit this
+  later.
+- D3: licences are not a concern. The weights can be used, published with
+  and committed.
+- D4: the adapter refactor (E1) is built first.
+
+The options as they were put:
 
 - **D1. JSSP or FJSP first.** JSSP has the stronger baselines, public weights
   and well-known bounds, so it is the cleaner portability check. FJSP matters
