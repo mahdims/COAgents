@@ -5,7 +5,7 @@ import typing
 import torch as th
 import math
 from collections import OrderedDict
-from rowwise import apply_rowwise
+from rowwise import apply_rowwise, pooled_rowwise
 
 
 def simple_normalized_aggregation(n : th.LongTensor, l : int, z_nheads : int, z : th.FloatTensor) -> th.FloatTensor :
@@ -100,8 +100,18 @@ class MaskedBlockTransformer(th.nn.Module) :
             return self.bn_node_v(apply_rowwise(self.F, vo, l))
 
         # Construct global embedding z using simple multi-heads attention
-        z = self.Z.forward(th.concatenate((th.repeat_interleave(u, l, dim=0), v), dim=1))
-        z = simple_normalized_aggregation(n, l, self.z_nheads, z)
+        if self.training :
+            z = self.Z.forward(th.concatenate((th.repeat_interleave(u, l, dim=0), v), dim=1))
+            z = simple_normalized_aggregation(n, l, self.z_nheads, z)
+        else :
+            # simple_normalized_aggregation applied in slices of whole solutions, with the same
+            # pooling index and the same order of additions
+            S = int(n.sum()) ; Z = self.Z ; zh = self.z_nheads
+            def projection(x) :
+                y = Z.forward(x)
+                return th.nn.functional.normalize(y.view(y.size(0), zh, -1), p=2, dim=-1, eps=1e-12).view(y.size(0), -1)
+            z = pooled_rowwise(projection, u, v, l, th.arange(S, dtype=th.long, device=v.device).repeat(l),
+                               th.zeros(S, self.z_dim, dtype=v.dtype, device=v.device), alpha=1./float(l))
         #Debug
         #debug_layers.append(("z", z)) ; z.retain_grad()
 
@@ -118,9 +128,15 @@ class MaskedBlockTransformer(th.nn.Module) :
             attn_mask = attn_mask.unsqueeze(0).to(q.device)  # adds head dimensions
         # Compute masked attention matrix
         attn_matrix = th.bmm(q, k.transpose(1, 2))
-        attn_matrix = attn_matrix.masked_fill(attn_mask, float('-inf')) # H x N x N
-        # Compute softmax normalization
-        attn_matrix = th.nn.functional.softmax(attn_matrix * self.inv_sqrt_z_dim, dim=2)
+        if self.training :
+            attn_matrix = attn_matrix.masked_fill(attn_mask, float('-inf')) # H x N x N
+            # Compute softmax normalization
+            attn_matrix = th.nn.functional.softmax(attn_matrix * self.inv_sqrt_z_dim, dim=2)
+        else :
+            # Same values, computed in place, with the query and key tensors freed first
+            del q, k, z
+            attn_matrix.masked_fill_(attn_mask, float('-inf')).mul_(self.inv_sqrt_z_dim)
+            attn_matrix = th.nn.functional.softmax(attn_matrix, dim=2)
         # Debug
         #debug_layers.append(("attn_matrix", attn_matrix)) ; attn_matrix.retain_grad()
 
@@ -135,6 +151,8 @@ class MaskedBlockTransformer(th.nn.Module) :
         #vo = th.bmm(th.repeat_interleave(attn_matrix, l, dim=0), vi.view(nheads, nbatch, -1, nfeats).transpose(1,2).reshape(-1, nbatch, nfeats)).view(nheads, l, nbatch, nfeats).transpose(1,2) # slow 2x
         vo = th.einsum('h n m, h m l f -> n l h f', attn_matrix, vi.view(self.nheads, -1, l, vi.size(-1))) # B x L x H x F
         vo = vo.reshape(-1, v.size(-1))
+        if not self.training :
+            del attn_matrix, vi
         # Debug
         #debug_layers.append(("vo", vo)) ; vo.retain_grad()
 
@@ -145,6 +163,7 @@ class MaskedBlockTransformer(th.nn.Module) :
 
         # Project batch the output
         v_new = apply_rowwise(self.F, vo, l)
+        del vo
         # Debug
         #debug_layers.append(("v_new", v_new)) ; v_new.retain_grad()
 
