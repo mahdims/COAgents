@@ -19,7 +19,7 @@ from VRPSolution import Solution
 # This have issues in parallel environment
 from datastructures import Sample, PARAM_NEDGES_TYPE, PARAM_UI_DIM, PARAM_VI_DIM, PARAM_VP_DIM, PARAM_UP_DIM, VRP_MAX_DUMMY_DEPOTS
 from layerGraphEmbedding import get_rw_landing_probs
-from inferance import model_inference, build_load_model, build_load_E2E_model, deploy_model, E2E_model_inference, get_instance_settings, construct_routes_from_predictions,  beam_search_vrp
+from inferance import model_inference, build_load_model, build_load_E2E_model, deploy_model, E2E_model_inference, E2E_heatmap_function, heatmap_chunk_size, get_instance_settings, construct_routes_from_predictions,  beam_search_vrp
 from historyHH import HistoryHH, embed_sample, applyHeuristics
 from beamHH import list_routes, constrainedBeamHH
 from distoryHH import destroy_edges, adj_matrix_to_routes, complete_solution,  route_to_adj_matrix, build_combined_score, ruin_repair
@@ -352,11 +352,12 @@ class HyperHeuristic(Algorithm):
     # This routine drills around the local minimum
     def predictBeam(self, t : np.ndarray) -> typing.Optional[ Solution ] :
         # Perform inference of the heat-map model
+        # Only the heat-map of the best solution of the active basin is needed
         data = self.history.sample()
-        pa = E2E_model_inference(test_samples=[data,], model=self.E2E_model, device_ids=[self.device_id,])
+        (_, heatmaps) = E2E_heatmap_function(data, model=self.E2E_model, device_ids=[self.device_id,])
         local_area = data.n[:-1].sum()
         sol_id = np.argmin(self.history.get_cost(len(self.history) - 1))
-        pa = pa[local_area + sol_id].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
+        pa = heatmaps([int(local_area + sol_id),])[0].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
         # Run the constrained beam search on the most mutated routes
         (cost, t_new) = self.beam.constrained_partial_beam_search_vrp(pa, t)
         assert (1 + t_new.size - (t_new == t_new[0]).sum() == self.history.NUMBER_NODES).item() , "Inconsistent route generated in the cnstrained beam search"
@@ -372,14 +373,14 @@ class HyperHeuristic(Algorithm):
         data = self.history.sample()
         local_area = data.n[:-1].sum()
 
-        # Perform inference
-        predictions = E2E_model_inference(test_samples=[data,], model=self.E2E_model, device_ids=[self.device_id,])
+        # Perform inference of the solution-mixing layers; heat-maps are computed on request
+        (n_solutions, heatmaps) = E2E_heatmap_function(data, model=self.E2E_model, device_ids=[self.device_id,])
 
         # Construct the solution
         if type.lower() == 'simple' : # simple selector
             # Strategy 1. Jump *from* the local minimum
             sol_id = np.argmin(self.history.get_cost(len(self.history) - 1))
-            prediction = predictions[local_area + sol_id].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
+            prediction = heatmaps([int(local_area + sol_id),])[0].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
         else                        : # Hellinger selector
             # Strategy 2. Jump *into* the most diverse proposal
             # Stage 2.1. Create matrices for all discovered minimims
@@ -405,11 +406,20 @@ class HyperHeuristic(Algorithm):
             #   - If A_ij == 0, compute the term 1 − sqrt(1 - B_ij)
             # Sum all these terms over all entries (i,j).
             # The generalized Hellinger distance will be the square root of the resulting sum.
-            term_ones  = ((1. - np.sqrt(     predictions[:, np.newaxis, :])) * ( reference_solutions[np.newaxis, :, :])).sum(axis=-1)
-            term_zeros = ((1. - np.sqrt(1. - predictions[:, np.newaxis, :])) * (~reference_solutions[np.newaxis, :, :])).sum(axis=-1)
-            hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
-            # Stage 2.4. Form the most diverse solution
-            prediction = predictions[np.argmax(hellinger_distance)].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
+            # The heat-maps are scored a few solutions at a time and only the most distant one is kept.
+            # Each distance is computed exactly as for the full set, so the choice does not depend on the chunk size.
+            chunk = heatmap_chunk_size(self.history.NUMBER_NODES, len(self.history))
+            best_distance = None ; prediction = None
+            for start in range(0, n_solutions, chunk) :
+                predictions = heatmaps(range(start, min(n_solutions, start + chunk)))
+                term_ones  = ((1. - np.sqrt(     predictions[:, np.newaxis, :])) * ( reference_solutions[np.newaxis, :, :])).sum(axis=-1)
+                term_zeros = ((1. - np.sqrt(1. - predictions[:, np.newaxis, :])) * (~reference_solutions[np.newaxis, :, :])).sum(axis=-1)
+                hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
+                # Stage 2.4. Form the most diverse solution (first maximum, as np.argmax over all solutions)
+                k = np.argmax(hellinger_distance)
+                if best_distance is None or hellinger_distance[k] > best_distance :
+                    best_distance = hellinger_distance[k]
+                    prediction = predictions[k].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES).copy()
 
         sol = Solution(self.instance)
         sol.setRandom(self.rand)
