@@ -98,10 +98,30 @@ def E2E_model_inference(test_samples, model, device_ids=None):
     return o
 
 
+def timed_heatmap_function(orig):
+    """Wrap E2E_heatmap_function: time the backbone pass and each row request separately."""
+    def wrapper(sample, model, device_ids=None):
+        os.environ["COAGENTS_DEVICE"] = DEVICE.type
+        t0 = time.perf_counter()
+        (n_sol, rows_fn) = orig(sample, model, device_ids=[-1 if DEVICE.type == "cpu" else 0])
+        _sync(); t1 = time.perf_counter()
+        T["nn.jump.backbone"] += t1 - t0; C["nn.jump.backbone"] += 1
+        TRACE.append(("jump", int(sample.n.sum()), int(len(sample.n)), t1 - t0))
+        def rows(r):
+            t2 = time.perf_counter()
+            out = rows_fn(r)
+            t3 = time.perf_counter()
+            T["nn.jump.rows"] += t3 - t2; C["nn.jump.rows"] += 1
+            return out
+        return (n_sol, rows)
+    return wrapper
+
+
 def install_timers():
     H = HHmod.HyperHeuristic
     HHmod.model_inference = model_inference
     HHmod.E2E_model_inference = E2E_model_inference
+    HHmod.E2E_heatmap_function = timed_heatmap_function(HHmod.E2E_heatmap_function)
     # top-level stages
     H.intialPhase = timed("stage.warmstart_ALNS", H.intialPhase)
     H.predictMove = timed("stage.predictMove(total)", H.predictMove)
