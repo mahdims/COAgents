@@ -13,9 +13,10 @@ Contents
 5. Roles and tools
 6. Records
 7. Evaluation suite
-8. Phasing and build order
-9. Decisions needed
-10. References
+8. Training inside the loop
+9. Phasing and build order
+10. Decisions needed
+11. References
 
 ---
 
@@ -47,9 +48,14 @@ the harness and data live on protected paths and run from a pinned commit, valid
 sets are regenerated before they wear out, and milestone test sets are generated from a
 seed that is not stored anywhere the loop can read.
 
-Sections 2 and 9 list what has to be settled before building: mainly whether retraining
-is in scope (there is no training code in the repository), which instance generator to
-use, and the target sizes.
+Retraining is in scope, but a full training run takes a week or more, so the loop
+never runs one. Section 8 defines a fixed-budget **proxy training** of one to two GPU
+hours, compared like for like against the baseline trained under the same proxy, with
+longer runs only for candidates that win at the short budget. The proxy has to be
+shown to rank variants the way longer training does before it is trusted. The
+training and data-generation code is not in the repository and has to be added first.
+
+Section 10 lists what is still to be decided.
 
 ---
 
@@ -65,15 +71,37 @@ paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md
 2. **The bundled sets look like the paper's test sets.** `dataset/MVMoE_data` appears
    to be the 1,000 VRPTW-100 test instances that Table 1 is reported on (inferred from
    the instance count and the name of the HGS result file in the folder, not confirmed).
-   Results already published on a set make it unsuitable as an unseen test set. `MVMoE_data_50` has 1,000 instances, `NeuOpt_100` and
-   `NeuOpt_50` have 10,000 each.
-3. **NeuOpt train/test provenance is unclear.** The paper says the CVRP agents were
-   trained on "the 10K CVRP instances with 100 customers" from the NeuOpt benchmark and
-   tested on "10k test instances" from the same source. Whether `dataset/NeuOpt_100` is
-   the training set, the test set or both needs an answer before it goes into any split.
-4. **There is no training or data-generation code in the repository**, only inference
-   and checkpoints. Any idea that changes the networks cannot be tested until that
-   pipeline exists here.
+   Results already published on a set make it unsuitable as an unseen test set.
+3. **Where the bundled instances come from** (checked against the files):
+
+   | Folder | Origin | How it was checked |
+   |---|---|---|
+   | `NeuOpt_100`, `NeuOpt_50` (10,000 each) | The standard CVRP test sets of Kool et al. (2019): depot and customers uniform in the unit square, integer demands 1 to 9, capacity 50 (N = 100) or 40 (N = 50), NumPy seed 1234 | Regenerating with that recipe and seed reproduces the coordinates and demands of the bundled instances exactly (instances 0, 1, 57 and 9999 of each set) |
+   | `MVMoE_data` (1,000) | The MVMoE VRPTW-100 test file `vrptw100_uniform.pkl`, which is in the folder | Instance 0 matches the first record of the pickle. `BestObj.json` agrees with the PyVRP HGS results file beside it (instance 0) |
+   | `MVMoE_data_50` (1,000) | Presumably the matching N = 50 file; same field ranges, capacity 40 | Ranges only; the pickle is not in the folder |
+
+   The MVMoE generator (its `VRPTWEnv.get_random_problems`, read from the public
+   repository) draws depot and customers uniformly in the unit square, integer demands
+   1 to 9 with capacity 40, 50 or 70 for N = 50, 100 or 200, service time 0.2, depot
+   window [0, 3], speed 1, and a window around a random centre with half-width between
+   0.1 and 1.0, rejecting instances where a customer cannot be served and the vehicle
+   return in time. Its HGS references come from PyVRP with a stop at 20,000
+   iterations, not a time limit. The bundled instances match these ranges.
+
+   So both generators are known and simple, and fresh in-distribution instances can be
+   made with new seeds. What is **not** known from the repository is which instances
+   the checkpoints were trained on. The paper says the VRPTW agents were trained on
+   10K instances from "a random instance generator" and the CVRP agents on "the 10K
+   CVRP instances" of the NeuOpt benchmark. If that CVRP set is the seed-1234 set in
+   `NeuOpt_100`, the CVRP models were trained and tested on the same instances and
+   the CVRP numbers in the paper are in-sample. This needs checking against the
+   original training data; the suite avoids the question by evaluating only on newly
+   generated instances.
+4. **There is no training or data-generation code in the repository or on any of its
+   branches**, only inference, the loss and label construction inside the model
+   classes, and checkpoints. The checkpoints do contain the optimiser and scheduler
+   state, so training can be resumed from them once a pipeline exists. Full training
+   took a week or more per model on six P100 GPUs, and longer for the jump agent.
 5. **All hyper-parameters are hard-coded** (`METHOD_NOTES.md` section 7). That is a
    large, cheap tuning surface, and tuning it against one fixed instance set is the
    easiest way to produce a gain that does not transfer.
@@ -122,7 +150,7 @@ paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md
 
 Entries marked (v) were looked up while writing this document; the others are cited
 from memory and should be checked before they are quoted elsewhere. Full list in
-section 10.
+section 11.
 
 **Automated research loops**
 
@@ -190,7 +218,7 @@ fixes how it is evaluated:
 |---|---|---|
 | A. Exactness-preserving | Same search trajectory, less time or memory (caching, sparser but equivalent tensors, batching) | Trajectory-equivalence test plus time and memory. No quality statistics needed |
 | B. Inference-time algorithmic | Decoding, masks, jump policy, stagnation rule, acceptance, decomposition, neighbourhoods; checkpoints unchanged | Full scorecard (section 7.5) |
-| C. Needs retraining | Architecture, features, labels, losses, training data | Full scorecard, plus a training-data provenance record. Blocked until training code exists in the repository |
+| C. Needs retraining | Architecture, features, labels, losses, training data | Proxy training at a fixed budget for candidate and baseline (section 8), then the full scorecard on the resulting models. Needs the training pipeline in the repository |
 | D. Analysis only | A measurement or proof that changes what is worth trying | A note in the ledger; no keep or reject |
 
 Bug fixes are not a class of their own. A fix that leaves outputs unchanged is class
@@ -425,8 +453,9 @@ a few each.
 - *Generated instances* from a seeded generator kept under the harness. The
   in-distribution strata should reproduce the distributions the checkpoints were
   trained on; the shifted strata follow the conventions of the X instances for CVRP
-  (Uchoa et al., 2017) and of Solomon and Gehring-Homberger for VRPTW. Which generator
-  produced the training data is a question in section 9.
+  (Uchoa et al., 2017) and of Solomon and Gehring-Homberger for VRPTW. The
+  in-distribution recipes are the two identified in section 2, item 3, run with new
+  seeds.
 - *Bundled sets* (`MVMoE_data`, `MVMoE_data_50`, `NeuOpt_100`, `NeuOpt_50`), already
   exposed by the paper.
 - *Classical benchmarks*: Solomon (N = 100), Gehring-Homberger (N = 200 to 1000), and
@@ -750,14 +779,161 @@ T4 is run on the integration branch only, on Mahdi's trigger.
 
 ---
 
-## 8. Phasing and build order
+## 8. Training inside the loop
+
+Full training is too slow for a loop: a week or more per model, and longer for the
+jump agent. The loop therefore never asks "is this change better after full
+training?" directly. It asks a cheaper question whose answer is shown to agree with
+the expensive one often enough, and it escalates only the candidates that pass.
+
+### 8.1 Prerequisite: a training pipeline in the repository
+
+To be rebuilt from the paper's Appendix E and F and the label code in `model/`:
+
+- **Data generation.** For the selection agents: a near-optimal solution per instance
+  from HGS, perturbation to controlled gaps, random improving moves to build search
+  graphs, and sub-graph sampling with one positive move per sub-graph. For the jump
+  agent: ALNS trajectories as search graphs, paired with the reference solution.
+- **A fixed training corpus**, generated once on Fir from recorded seeds, stored
+  outside git with a manifest (generator version, seeds, instance hashes), plus a
+  held-out *label set* from different instances.
+- **Training scripts** for both models with the paper's hyper-parameters, able to
+  resume from the released checkpoints.
+
+Acceptance test for the rebuilt pipeline: the released checkpoints must score well on
+the rebuilt label set (their loss and accuracy close to what a converged model would
+show, and far better than a random model). If they do not, the rebuilt labels differ
+from what the weights were trained on, and that has to be resolved before anything
+else. A second test: resuming from a released checkpoint for a short time must not
+make search performance worse.
+
+If the original training and data-generation code can be recovered, it replaces the
+rebuild and the same acceptance tests apply.
+
+### 8.2 The proxy
+
+**Fixed budget.** A proxy run is a fixed wall-clock training budget on fixed hardware
+(proposed: 90 minutes on one H100), started and stopped by the harness, on the fixed
+corpus. Whatever the candidate changes (architecture, loss, features, batch size), it
+gets the same budget, so a change that makes each step slower pays for it.
+
+**Like-for-like baseline.** A proxy-trained candidate is compared with the *baseline
+trained under the same proxy*: same budget, corpus, starting point and training
+seeds. It is never compared with the week-long released checkpoint, which it would
+lose to for reasons that have nothing to do with the idea.
+
+**Two starting points**, chosen by what the idea changes:
+
+| Mode | When | How |
+|---|---|---|
+| Warm start | The change keeps the released weights usable: losses, labels, training data, sampling, regularisation, added inputs or modules that can be initialised so the network computes the same function at the start | Both arms resume from the released checkpoint. The proxy measures how much the change improves a trained model within the budget |
+| Reduced scale from scratch | The change breaks weight compatibility: different backbone, attention, embeddings | Both arms train from random initialisation on a smaller setting that converges within the budget (smaller N such as 20 or 50, smaller search graphs, fewer steps). Unchanged modules may be loaded from the checkpoint in both arms |
+
+Warm start is the default because it is closer to the real setting and most ideas fit
+it. Its known bias is toward changes that are close to what the weights already do.
+Reduced scale is biased the other way: toward changes that learn fast early and may
+not be the best when trained to convergence.
+
+**What is measured.** Two levels, with different jobs:
+
+- *Offline label metrics* on the held-out label set, computed during training: for
+  the selection agents, top-1 and top-3 accuracy of the best move and ranking quality
+  of the node score; for the jump agent, loss and edge recall against the reference
+  solution. These are cheap, give a learning curve, and are used for sanity checks,
+  early stopping of failed runs and diagnosis. They never decide a keep, because
+  imitation accuracy and search performance are not the same thing.
+- *Search performance* of the proxy-trained models, through the ordinary harness
+  (development tier, then validation tier). This is what decides.
+
+**Seeds.** Training adds its own run-to-run variation on top of the search's. Each arm
+is trained from at least two training seeds, and the paired comparison is over
+instances with training seeds averaged. How large the training-seed spread is will be
+measured in calibration; if it is large, three seeds or a longer budget is needed.
+
+### 8.3 Showing that the proxy is a good proxy
+
+A proxy is only useful if ranking variants by it mostly agrees with ranking them by
+longer training. That is measured once, before the proxy is used for decisions, and
+again whenever the proxy recipe changes.
+
+1. Assemble 8 to 10 **known variants** that are expected to differ: for example fewer
+   layers or heads, no positional encodings on the search graph, a quarter of the
+   training data, a different loss weighting, the pooling-index fix, and earlier
+   checkpoints of the original training runs if they were kept.
+2. Train each under the proxy (two seeds) and evaluate on the development tier.
+3. Train each for a much longer budget (proposed: 12 to 24 hours; one seed) and
+   evaluate the same way. For variants that correspond to saved checkpoints of the
+   original runs, the long result already exists.
+4. Report the rank correlation between proxy and long-budget results, the share of
+   pairs ordered the same way, and the seed-to-seed spread of the proxy.
+
+The proxy is accepted if the rank correlation is high (proposed: 0.7 or more) and the
+seed spread is smaller than the differences between variants that matter. If it is
+not, the budget is lengthened, or the reduced-scale setting changed, and the study
+repeated. The outcome also says what size of proxy difference is meaningful, which
+sets the keep threshold for class C.
+
+Cost of this study (estimate): 10 variants x 2 seeds x 1.5 h plus 10 x 18 h, about
+210 GPU-hours, once.
+
+### 8.4 Rungs
+
+Candidates climb a ladder of budgets, and most stop at the first rung (the
+successive-halving idea behind Hyperband; Li et al., 2018). Only the top
+rung supports a claim in a paper.
+
+| Rung | Budget per arm | Used for | Outcome |
+|---|---|---|---|
+| R0 sanity | minutes | Does it train: loss falls, a single batch can be overfitted, shapes and labels are right | pass or fail |
+| R1 proxy | 1.5 GPU-h x 2 seeds | The keep-or-reject decision inside the loop, by search performance at the development and validation tiers | reject, or "promising" |
+| R2 confirmation | 12 to 24 GPU-h, 1 or 2 seeds | Candidates that were promising at R1; checks that the gain survives longer training | kept on the integration branch, or rejected |
+| R3 full | the full schedule (about a week) | The integration branch with all kept class C changes, at milestones, on Mahdi's trigger | new released checkpoints; the only numbers reported as final |
+
+Cost of one class C idea at R1 (estimate): 2 arms x 2 seeds x 1.5 h = 6 GPU-hours of
+training, plus the search evaluation of each trained model. The baseline arm is
+shared by every idea tested against the same baseline and corpus, so the marginal
+cost is about 3 GPU-hours per idea and about half a day end to end including queueing
+and evaluation. That allows a few class C ideas per day, against tens of class A and
+B iterations.
+
+Because rankings at a short budget can reverse later (a slow starter can win), a
+class C change is recorded as *kept at R2*, not as proven, until an R3 run includes
+it. If R3 is worse than expected, the ablation in section 4 (removing each kept
+change in turn) is run at the R2 budget to find which change did not carry over.
+
+### 8.5 Making training itself faster
+
+Shortening real training is worth more than any proxy, and is a legitimate target for
+the loop (classes A and B applied to the training code): the inference speed-ups
+already measured (active-basin input, caching) apply to the forward pass in training
+too; mixed precision, larger batches on H100s instead of P100s, and data loading are
+unexplored. The jump agent's slow convergence deserves a diagnosis of its own before
+any proxy is built around it, given that its cross-solution attention parameters are
+effectively zero in the released checkpoints (section 2, item 11): part of that
+network may not be learning at all.
+
+### 8.6 Guards specific to training
+
+| Risk | Guard |
+|---|---|
+| Training longer or on more hardware than the budget | The harness launches training, enforces the wall-clock limit and takes the checkpoint itself |
+| Training on evaluation instances | Training corpus fixed and listed in a manifest; validation and milestone instances are generated from seeds drawn afterwards; overlap check by instance hash |
+| Starting from undeclared weights | The starting checkpoint is declared in the idea card and identified by hash; loading any other weights is a protected-path violation |
+| Picking the best of many training seeds | Seeds set by the harness; all runs logged |
+| Tuning the proxy recipe until a favoured idea wins | The proxy recipe is a protected path; changing it requires repeating the study in 8.3 |
+| Selecting checkpoints on evaluation data | The checkpoint is the one at the end of the budget, or one chosen on the held-out label set only |
+
+---
+
+## 9. Phasing and build order
 
 **Phase 1: inference-time changes only** (classes A, B and D). Needs nothing that is
 not in the repository apart from the harness.
 
-**Phase 2: changes that need retraining** (class C). Needs the training and
-data-generation pipeline in the repository, a training budget on Fir, and the
-provenance manifest. The evaluation suite is the same.
+**Phase 2: changes that need retraining** (class C). Needs the training pipeline and
+corpus (section 8.1) and the proxy study (section 8.3). It is built in parallel with
+phase 1, because it is the longer path: rebuild and acceptance tests, corpus
+generation, then roughly 210 GPU-hours for the proxy study.
 
 Build order once this design is agreed (each a small pull request):
 
@@ -773,17 +949,19 @@ Build order once this design is agreed (each a small pull request):
 
 ---
 
-## 9. Decisions needed
+## 10. Decisions needed
 
-1. **Retraining scope.** Start with inference-time changes only (phase 1), or bring
-   the training pipeline into the repository first so that class C ideas are possible
-   from the start? Recommendation: start with phase 1 and add the pipeline in
-   parallel.
-2. **Instance generator.** Which generator and parameters produced the VRPTW training
-   data, and is that code available? If not, the in-distribution strata will follow
-   the published MVMoE settings.
-3. **NeuOpt provenance.** Is `dataset/NeuOpt_100` the set the CVRP agents were trained
-   on, the test set, or both? Until answered it is used as a report set only.
+1. **Training code.** Can the original training and data-generation code (and any
+   intermediate checkpoints of the original runs) be recovered? If not, the pipeline
+   is rebuilt from the paper as in section 8.1, which is slower and carries the risk
+   that the rebuilt labels differ from the originals.
+2. **Proxy training.** The proposed proxy (90 minutes on one H100, warm start by
+   default, two seeds, confirmation at 12 to 24 hours, full training only at
+   milestones) and the one-off study of about 210 GPU-hours to validate it.
+3. **CVRP training set.** Were the CVRP agents trained on the seed-1234 instances that
+   are also the test set (section 2, item 3)? This does not block the design, since
+   the suite evaluates on new instances, but it affects how the paper's CVRP numbers
+   should be described and whether the CVRP checkpoints should be retrained.
 4. **Sizes and problems.** Is N up to 1000 the right ceiling for now, and are CVRP and
    VRPTW both in scope from the start?
 5. **Primary regime.** CPU-only on one core as the regime for claims, with the GPU
@@ -804,7 +982,7 @@ Build order once this design is agreed (each a small pull request):
 
 ---
 
-## 10. References
+## 11. References
 
 Looked up while writing (v) or cited from memory (m).
 
@@ -827,7 +1005,9 @@ Looked up while writing (v) or cited from memory (m).
 - Agarwal, R. et al. Deep reinforcement learning at the edge of the statistical precipice. NeurIPS, 2021. (m)
 - Dwork, C. et al. The reusable holdout: preserving validity in adaptive data analysis. *Science* 349, 2015. (m)
 - Blum, A., Hardt, M. The ladder: a reliable leaderboard for machine learning competitions. ICML, 2015. (m)
+- Kool, W., van Hoof, H., Welling, M. Attention, learn to solve routing problems! ICLR, 2019. (m; generator recipe and seed checked against the bundled files)
+- Li, L. et al. Hyperband: a novel bandit-based approach to hyperparameter optimization. *JMLR* 18, 2018. (m)
 - Uchoa, E. et al. New benchmark instances for the capacitated vehicle routing problem. *EJOR* 257, 2017. (m)
 - Solomon, M. M. Algorithms for the vehicle routing and scheduling problems with time window constraints. *Operations Research* 35, 1987. (m)
 - Gehring, H., Homberger, J. A parallel hybrid evolutionary metaheuristic for the vehicle routing problem with time windows. EUROGEN, 1999. (m)
-- Zhou, J. et al. MVMoE: multi-task vehicle routing solver with mixture-of-experts. ICML, 2024. (reference [38] of the COAgents paper)
+- Zhou, J. et al. MVMoE: multi-task vehicle routing solver with mixture-of-experts. ICML, 2024. (reference [38] of the COAgents paper; generator and baseline scripts read from its public repository)
