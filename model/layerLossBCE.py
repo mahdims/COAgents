@@ -3,7 +3,7 @@ import numpy as np
 import torch as th
 
 from collections import OrderedDict
-from rowwise import apply_rowwise
+from rowwise import apply_rowwise, pooled_rowwise
 
 # The loss layer
 class LossBCELayer(th.nn.Module) :
@@ -70,9 +70,14 @@ class LossBCELayer(th.nn.Module) :
             assert label_heuristics.nelement() == u.shape[0] * self.nedges_types , "Sizes of labels and representations doesn't match!"
 
         # Convolve the solutions in blocks 1D convolution
-        s_conv = apply_rowwise(self.G, th.cat((u.repeat_interleave(l[0].item(), 0), v), dim=1), l[0].item())
-        #if sc_indx is None : sc_indx = th.arange(l.shape[0], dtype=th.long, device=l.device).repeat_interleave(l, 0)
-        z = th.zeros(n.sum(), s_conv.shape[1], dtype=v.dtype, device=v.device).index_add(0, sc_indx, s_conv) / l[0].item()
+        if self.training :
+            s_conv = apply_rowwise(self.G, th.cat((u.repeat_interleave(l[0].item(), 0), v), dim=1), l[0].item())
+            #if sc_indx is None : sc_indx = th.arange(l.shape[0], dtype=th.long, device=l.device).repeat_interleave(l, 0)
+            z = th.zeros(n.sum(), s_conv.shape[1], dtype=v.dtype, device=v.device).index_add(0, sc_indx, s_conv) / l[0].item()
+        else :
+            # Same sums, without the [S*l, u+v] input and G's activations for all rows at once
+            z = pooled_rowwise(self.G, u, v, l[0].item(), sc_indx,
+                               th.zeros(int(n.sum()), self.z_dim, dtype=v.dtype, device=v.device)) / l[0].item()
         # Debugging
         #debug_layers.append(('z', z)) ; z.retain_grad()
 

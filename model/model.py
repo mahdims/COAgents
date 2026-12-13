@@ -115,6 +115,8 @@ class HeuristicNet(th.nn.Module) :
         (u, ez) = self.graph_embedding.forward(batch.u[:, : self.ui_dim], batch.u[:, self.ui_dim :], batch.e)
         # Gated graph convolutions
         u_ = u ; v_ = v
+        # The input embeddings are not needed after the first layer
+        del vf, v, u
         for (ggcnn, trans) in zip(self.ggcnns, self.transs) :
             # Gated Graph convolution
             (u_, v_) = ggcnn.forward(n, l0, u_, v_, ez, e, sc_indx)
