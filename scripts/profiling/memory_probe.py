@@ -53,37 +53,13 @@ def rss_mb() :
 # Row-restricted jump inference
 # ---------------------------------------------------------------------------
 def jump_backbone(model, batch) :
-    """Run the part of E2ENet that mixes solutions (GGCN + block transformer).
-
-    Returns the initial node embedding and the per-layer transformer outputs,
-    each shaped [S, l, v_dim]. The DACT encoder and the decoder only read these
-    per solution, so they can be applied to any subset of rows afterwards.
-    """
-    import torch as th
-    l = int(batch.l[0].item()) ; S = int(batch.n.sum().item())
-    sc_indx = th.arange(S, dtype=th.long, device=batch.n.device).repeat_interleave(l, 0)
-    vf = model.cyclic_embedding.forward_fe(batch.v[:, : model.vi_dim])
-    v = th.cat((vf, batch.v[:, model.vi_dim :]), dim=1)
-    (u, ez) = model.graph_embedding.forward(batch.u[:, : model.ui_dim], batch.u[:, model.ui_dim :], batch.e)
-    layers = []
-    u_ = u ; v_ = v
-    for (ggcnn, trans) in zip(model.ggcnns, model.transs) :
-        (u_, v_) = ggcnn.forward(batch.n, l, u_, v_, ez, batch.e, sc_indx)
-        v_ = trans.forward(batch.n, l, u_, v_)
-        layers.append(v_.view(S, l, -1))
-    return v.view(S, l, -1), layers
+    """Solution-mixing part of E2ENet: initial embedding and per-layer outputs, each [S, l, v_dim]."""
+    return model.forward_backbone(batch)
 
 
 def jump_rows(model, v0, layers, rows) :
     """Heat-map logits [len(rows), l*l] for the given solution indices."""
-    import torch as th
-    l = v0.shape[1]
-    n = th.tensor([len(rows)], dtype=th.long, device=v0.device)
-    lt = th.tensor([l], dtype=th.long, device=v0.device)
-    _v = v0[rows].reshape(-1, v0.shape[-1])
-    for (dact, v_layer) in zip(model.dacts, layers) :
-        _v = dact.forward(n, lt, v_layer[rows].reshape(-1, v0.shape[-1]), _v)
-    return model.decoder.forward(n, lt, layers[-1][rows].reshape(-1, v0.shape[-1]), _v)
+    return model.forward_rows(v0, layers, rows)
 
 
 def to_device(sample, device) :
@@ -293,9 +269,11 @@ def cmd_trace(args) :
         return wrapper
 
     HHmod.model_inference = traced("moves", HHmod.model_inference)
-    e2e = HHmod.E2E_model_inference
-    jump_traced = traced("jump", lambda samples, **k : e2e(test_samples=samples, **k))
-    HHmod.E2E_model_inference = lambda test_samples, **k : jump_traced(test_samples, **k)
+    # The jump step prepares heat-map inference once per call; `seconds` of a jump
+    # record covers that preparation, not the heat-maps computed from it afterwards.
+    prepare = HHmod.E2E_heatmap_function
+    jump_traced = traced("jump", lambda samples, **k : prepare(samples[0], **k))
+    HHmod.E2E_heatmap_function = lambda sample, **k : jump_traced([sample,], **k)
 
     data_dir = path.join(REPO, args.data_dir) if not path.isabs(args.data_dir) else args.data_dir
     inst = InstanceReader(path.join(data_dir, f"{args.instance}.txt"))
@@ -345,7 +323,7 @@ def cmd_check(args) :
         with open(fname, "rb") as f :
             st = pickle.load(f)
         (sample, N) = (st["sample"], st["nodes"])
-        # The instance recorded by `trace` wins; -d / -i are only a fallback for old samples.
+        # -d / -i override the instance recorded by `trace`; samples without one use the default.
         decode = decoder_for(args.data_dir or st.get("data_dir", "dataset/MVMoE_data"),
                              args.instance or st.get("instance", "instance_0"))
         local_area = int(sample.n[:-1].sum())

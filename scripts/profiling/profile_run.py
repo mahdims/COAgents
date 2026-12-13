@@ -96,6 +96,21 @@ def main() :
 
     HHmod.model_inference     = timed("nsa_msa_inference", HHmod.model_inference, sync=True)
     HHmod.E2E_model_inference = timed("jump_inference",    HHmod.E2E_model_inference, sync=True)
+
+    # The jump step prepares the heat-map inference once and then asks for the
+    # heat-maps it needs; both parts count as jump inference, as one call.
+    prepare_heatmaps = timed("jump_inference", HHmod.E2E_heatmap_function, sync=True)
+    def timed_heatmap_function(*a, **k) :
+        (n_solutions, heatmaps) = prepare_heatmaps(*a, **k)
+        def timed_heatmaps(rows) :
+            t0 = time.perf_counter()
+            r = heatmaps(rows)
+            dev_sync()
+            stats["jump_inference"][0] += time.perf_counter() - t0
+            peak_dev[0] = max(peak_dev[0], dev_mem())
+            return r
+        return (n_solutions, timed_heatmaps)
+    HHmod.E2E_heatmap_function = timed_heatmap_function
     HHmod.applyHeuristics     = timed("local_search_heuristics", HHmod.applyHeuristics)
     HyperHeuristic.predictMove = timed("predictMove_total", HyperHeuristic.predictMove)
     HyperHeuristic.predictJump = timed("predictJump_total", HyperHeuristic.predictJump)
