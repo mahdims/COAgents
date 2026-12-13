@@ -38,7 +38,7 @@ def parse_args() :
     p.add_argument("-i", "--instance", default="instance_0")
     p.add_argument("-t", "--problem_type", default="vrptw", choices=["vrptw", "cvrp"])
     p.add_argument("--device", default="auto", choices=["auto", "cpu", "mps", "cuda"],
-                   help="auto = cuda, else mps, else cpu")
+                   help="auto (default) = CUDA if present, else the Mac GPU (MPS), else CPU")
     p.add_argument("--iters", type=int, default=50, help="iteration limit (paper: 1000)")
     p.add_argument("--time_limit", type=float, default=600.0, help="seconds (paper: 2000)")
     p.add_argument("--seed", type=int, default=0)
