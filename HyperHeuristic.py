@@ -404,7 +404,7 @@ class HyperHeuristic(Algorithm):
         # The starting solution is the root of the first basin
         self.history.update(-1, self.adapter.n_moves, self.adapter.embed(current))
         # Short warm-up search; its trajectory becomes a chain in the first basin
-        (self.best, chain) = self.adapter.warm_start(current, self.seed)
+        (self.best, chain) = self.adapter.warm_start(current, self.seed, self.phase1Iter)
         for (nId, (heuristicIndex, tmp_sol)) in enumerate(chain, start=1) :
             self.history.update(nId - 1, heuristicIndex, self.adapter.embed(tmp_sol))
     

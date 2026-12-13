@@ -16,7 +16,6 @@ from problems.base import ProblemAdapter
 
 class VRPAdapter(ProblemAdapter) :
     WARM_START_RETRIES = 3
-    WARM_START_ITERATIONS = 8
 
     def __init__(self, instance, problem_type : str) -> None :
         assert problem_type in ("cvrp", "vrptw"), f"Unknown routing problem {problem_type}"
@@ -45,14 +44,14 @@ class VRPAdapter(ProblemAdapter) :
     def initial_solution(self, solution : Solution) -> None :
         solution.savingsMethod()
 
-    def warm_start(self, current : Solution, seed : int) :
+    def warm_start(self, current : Solution, seed : int, iterations : int) :
         # The runs below share and mutate current: ALNS.setInitalSol keeps a
         # reference to it, it does not copy. Kept as is, to keep trajectories.
         best_algorithm = None ; best_value = None
         for startid in range(self.WARM_START_RETRIES) :
             algorithm = ALNSLocal(self.instance)
             algorithm.setSeed(seed ^ ((startid * 982451653) % 2**32))
-            algorithm.setIterLimit(self.WARM_START_ITERATIONS)
+            algorithm.setIterLimit(iterations)
             algorithm.setInitalSol(current)
             algorithm.setOutput(False)
             algorithm.solve()

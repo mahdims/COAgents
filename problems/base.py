@@ -49,9 +49,9 @@ class ProblemAdapter(abc.ABC) :
         """Turn solution, in place, into the starting solution of the search."""
 
     @abc.abstractmethod
-    def warm_start(self, current, seed : int) -> typing.Tuple[ typing.Any, typing.List[ typing.Tuple[ int, typing.Any ] ] ] :
+    def warm_start(self, current, seed : int, iterations : int) -> typing.Tuple[ typing.Any, typing.List[ typing.Tuple[ int, typing.Any ] ] ] :
         """Short warm-up search from current, which the core has already stored as
-        the root of the first basin.
+        the root of the first basin. iterations is the core's warm-up budget.
 
         Returns (best, chain): the best solution found, and the warm-up trajectory
         as an ordered list of (move id, solution). The core stores each chain entry
