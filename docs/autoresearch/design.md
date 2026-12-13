@@ -622,9 +622,9 @@ library, plus a generous wall-clock kill. CPU runs with a fixed seed are repeata
 so quality results at the smoke tier are close to noise-free; time results from the
 Mac are indicative and are never used for a time claim.
 
-**Budget sizes.** Per instance, proportional to N. Proposed starting point, to be
-calibrated: a *standard* budget of 60 s per 100 customers on one CPU core and a
-*short* budget of a quarter of that. All methods get the same budget on the same hardware. Time is always
+**Budget sizes.** Per instance, proportional to N. The *standard* budget is 60 s
+per 100 customers on one CPU core (decided); a *short* budget of a quarter of that is
+proposed for the anytime view. All methods get the same budget on the same hardware. Time is always
 reported per instance on stated resources; a total over a batch is never reported
 alone, because it depends on how many instances were run side by side.
 
@@ -910,8 +910,10 @@ from what the weights were trained on, and that has to be resolved before anythi
 else. A second test: resuming from a released checkpoint for a short time must not
 make search performance worse.
 
-If the original training and data-generation code can be recovered, it replaces the
-rebuild and the same acceptance tests apply.
+The original code and intermediate checkpoints are not recoverable, so the rebuild is
+the only route. One consequence for section 8.3: there are no saved checkpoints from
+the original runs to use as known variants, so every long-budget point in the proxy
+study has to be trained.
 
 ### 8.2 The proxy
 
@@ -962,12 +964,10 @@ again whenever the proxy recipe changes.
 
 1. Assemble 8 to 10 **known variants** that are expected to differ: for example fewer
    layers or heads, no positional encodings on the search graph, a quarter of the
-   training data, a different loss weighting, the pooling-index fix, and earlier
-   checkpoints of the original training runs if they were kept.
+   training data, a different loss weighting, and the pooling-index fix.
 2. Train each under the proxy (two seeds) and evaluate on the development tier.
 3. Train each for a much longer budget (proposed: 12 to 24 hours; one seed) and
-   evaluate the same way. For variants that correspond to saved checkpoints of the
-   original runs, the long result already exists.
+   evaluate the same way.
 4. Report the rank correlation between proxy and long-budget results, the share of
    pairs ordered the same way, and the seed-to-seed spread of the proxy.
 
@@ -1058,10 +1058,11 @@ Build order once this design is agreed (each a small pull request):
 
 ## 10. Decisions needed
 
-1. **Training code.** Can the original training and data-generation code (and any
-   intermediate checkpoints of the original runs) be recovered? If not, the pipeline
-   is rebuilt from the paper as in section 8.1, which is slower and carries the risk
-   that the rebuilt labels differ from the originals.
+1. **Training code (decided).** The original training and data-generation code and
+   intermediate checkpoints cannot be recovered. The pipeline is rebuilt from the
+   paper's appendix as in section 8.1, as a separate piece of work aligned with the
+   proxy tier. The acceptance tests in 8.1 are the check that the rebuilt labels
+   match what the released weights were trained on.
 2. **Proxy training.** The proposed proxy (90 minutes on one H100, warm start by
    default, two seeds, confirmation at 12 to 24 hours, full training only at
    milestones) and the one-off study of about 210 GPU-hours to validate it.
@@ -1071,12 +1072,13 @@ Build order once this design is agreed (each a small pull request):
    should be described and whether the CVRP checkpoints should be retrained.
 4. **Sizes and problems.** Is N up to 1000 the right ceiling for now, and are CVRP and
    VRPTW both in scope from the start?
-5. **Primary regime.** CPU-only on one core as the regime for claims, with the GPU
-   regime reported beside it?
-6. **Budgets and thresholds.** The standard budget (60 s per 100 customers, about a
-   third of the paper's 1,000-iteration setting; see section 7.4) or a longer one that
-   matches the paper at three times the compute; and the minimum effects and margins
-   in section 7.6, as starting values before calibration.
+5. **Primary regime (decided).** Claims are made on one CPU core, time-matched
+   against HGS and ALNS, at 60 s per 100 customers, with the GPU regime reported
+   beside it.
+6. **Thresholds.** The minimum effects and margins in section 7.6, as starting values
+   before calibration. (The standard budget is decided: 60 s per 100 customers. It
+   is about a third of the paper's 1,000-iteration setting, so gaps at this budget
+   will be larger than the paper's Table 1; see section 7.4.)
 7. **Milestone seed.** Mahdi holds the seed and triggers milestone runs. Is that
    workable, and how often?
 8. **Method boundary.** What must a candidate keep to still count as COAgents?
