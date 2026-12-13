@@ -4,7 +4,7 @@ Status: draft for Mahdi's review, 2026-12-13, revised after an independent
 review. Companion to [jssp-readiness.md](jssp-readiness.md), which shows that
 no JSSP code exists yet. This note follows the three-layer split and the two
 invariants of the autoresearch design (`docs/autoresearch/design.md`
-section 4, branch `autoresearch/design`).
+section 4, on branch `autoresearch/design`, pending PR, not yet on main).
 
 ## 1. Goal and what counts as success
 
@@ -21,8 +21,9 @@ experiment if:
    operator control at equal wall time. The controls are uniform random choice,
    adaptive roulette (the existing `ALNSLocal`), a bandit, and the best single
    move run alone. If it does not, the learned agents add nothing.
-3. On Taillard and DMU it is competitive at equal wall time with learned JSSP
-   improvement heuristics (L2S, TBGAT) and with a strong classical tabu search.
+3. On Taillard and DMU it is competitive at equal wall time with the learned
+   JSSP improvement heuristics (L2S, TBGAT, NeuroLS). Classical tabu search and
+   CP-SAT are reported for context, not as a bar to beat (see section 8).
 
 A fourth result, if it holds, is the strongest evidence for the core idea:
 **VRP-trained core weights transfer.** The core is started from the released
@@ -205,11 +206,11 @@ clearly different character, built from the well-known JSSP neighbourhoods:
 | 5 | Job reinsertion: remove all operations of the job with the most critical operations, then reinsert them at their best positions | medium ruin and recreate | — |
 | 6 | Time-window ruin and recreate: free all operations that start in a random window of 20 % of the makespan, and rebuild them with FDD/MWKR | medium to large ruin and recreate | — |
 | 7 | Machine-block shuffle kick: random feasible swaps on two machines, then N5 descent | diversify | perturbation in iterated local search |
-| 8 | Frozen neural move (optional): apply L2S or TBGAT's top-ranked N5 swap repeatedly while it improves | learned intensification | L2S / TBGAT weights |
+| 8 | Frozen neural move (optional): apply L2S or TBGAT's top-ranked N5 swap repeatedly while it improves | learned intensification | L2S / TBGAT weights; excluded from published results until D3 is settled |
 
 Moves 0 to 3 need incremental head and tail updates to be fast enough. A
 Numba or vectorised NumPy evaluator is part of the adapter work. Move costs
-differ by orders of magnitude, so labels account for time (section 6.3), and
+differ by orders of magnitude, so the move labels have to account for time (section 6.3), and
 experiments compare at equal wall time.
 
 E2 measures the spread between moves before any training. If one move wins
@@ -303,9 +304,13 @@ changes:
 3. **Node label.** As on VRP: on the shortest path to the basin's best
    solution.
 4. **Move label.** Multi-hot over the moves that reach the best outcome within
-   a tolerance, with outcome measured as improvement per unit of time. A
-   one-hot "best move" is ill-defined under ties, and without the time
-   normalisation the expensive moves (2, 4, 8) would always win.
+   a tolerance. A one-hot "best move" is ill-defined under ties. How
+   "outcome" is measured matters: raw improvement favours the expensive moves
+   (2, 4, 8), and improvement per unit of time favours the cheap ones. E3
+   compares two labelings: improvement per unit of time, and best result
+   reachable within a fixed time budget from that node (repeating cheap moves
+   to fill the budget). The labeling that gives better search at equal wall
+   time is kept.
 5. **Volume.** Moves take milliseconds to a second at 20x20, so a few hundred
    thousand labelled sub-graphs cost CPU-hours on Fir, not days.
 
@@ -339,7 +344,8 @@ run alone as the only operator. Gives the floor, tunes the loop thresholds, and
 measures the spread between moves (section 4.3). Property tests for move
 feasibility run here.
 
-**E3. Trained selection heads from scratch.** Must beat every E2 controller
+**E3. Trained selection heads from scratch,** with both move labelings of
+section 6.3. Must beat every E2 controller
 at equal wall time on held-out instances (success criterion 2). Log how often
 the decoder's fallback ladder fires: a model that silently falls back is a
 random agent.
@@ -349,13 +355,15 @@ arms. Only the starting point of the core and what is trained differ:
 
 | Arm | Core init | Core trained? |
 |---|---|---|
-| a | CVRP checkpoint | frozen |
-| b | random | frozen |
+| a | CVRP checkpoint | frozen (GGCN, block transformer, node head and move-scoring head all fixed) |
+| b | random | frozen, same parameters fixed as in a |
 | c | CVRP checkpoint | fine-tuned |
 | d | random | trained (= E3) |
 | e | VRPTW checkpoint | fine-tuned |
 
-Arm b is the essential control. Without it, a good result for arm a could just
+In the frozen arms a and b only the problem-specific layers train: the
+element, positional and global input projections, the move embedding table and
+the edge-type embedding `ez`. Arm b is the essential control. Without it, a good result for arm a could just
 mean that the input layers and move tables are enough on their own. Learning
 curves are reported against compute, with at least two training seeds per
 arm, and judged by search performance rather than training loss. The CVRP
