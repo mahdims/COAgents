@@ -55,10 +55,20 @@ class MaskedBlockTransformer(th.nn.Module) :
         self.bn_node_v  = th.nn.BatchNorm1d(v_dim)
 
         self.dropout = dropout
+        self.basin_mean_shortcut = False
 
         self.grad_tensors = [] # For debugging
 
 
+
+    # True when the query and key weights are zero to float precision, so that every
+    # attention score is zero. Checked once per set of weights.
+    def attention_is_uniform(self) -> bool :
+        key = (self.Q.data_ptr(), self.K.data_ptr(), self.Q._version, self.K._version)
+        if getattr(self, '_uniform_key', None) != key :
+            self._uniform_key = key
+            self._uniform = bool(max(self.Q.abs().max().item(), self.K.abs().max().item()) < 1e-30)
+        return self._uniform
 
     def forward(self,
                 n : th.LongTensor,
@@ -72,6 +82,21 @@ class MaskedBlockTransformer(th.nn.Module) :
         # Debug
         #debug_layers.append(("u", u)) ; u.retain_grad()
         #debug_layers.append(("v", v)) ; v.retain_grad()
+
+        # Optional shortcut. With query and key weights at zero (both released jump
+        # checkpoints have them at about 1e-40) every score is zero, so the softmax is
+        # uniform inside each basin and the attention is the mean over the basin's
+        # solutions. Computing that mean directly skips the Z projection and the S x S
+        # matrices. It agrees with the full computation only up to float rounding, which
+        # is enough to change later search decisions, so it is off unless
+        # basin_mean_shortcut is set.
+        if self.basin_mean_shortcut and not self.training and self.attention_is_uniform() :
+            vi = th.bmm(v.view(-1, self.nheads, v.size(-1) // self.nheads).transpose(0, 1), self.V)  # H x (S*l) x F
+            vi = vi.view(self.nheads, -1, l, vi.size(-1)).permute(1, 2, 0, 3)                          # S x l x H x F
+            block_indices = th.repeat_interleave(th.arange(len(n), dtype=th.long, device=n.device), n)
+            sums = th.zeros((len(n),) + tuple(vi.shape[1:]), dtype=vi.dtype, device=vi.device).index_add_(0, block_indices, vi)
+            vo = (sums / n.to(vi.dtype).view(-1, 1, 1, 1))[block_indices].reshape(-1, v.size(-1))
+            return self.bn_node_v(apply_rowwise(self.F, vo, l))
 
         # Construct global embedding z using simple multi-heads attention
         z = self.Z.forward(th.concatenate((th.repeat_interleave(u, l, dim=0), v), dim=1))

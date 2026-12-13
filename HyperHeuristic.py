@@ -70,6 +70,9 @@ class HyperHeuristic(Algorithm):
         # a 0/1 complement. Candidates: 'all' solutions, or each basin's best solution.
         self.hellingerReference  = 'stock'
         self.hellingerCandidates = 'all'
+        # Replace the jump network's zero-weight attention by a basin mean (less memory and
+        # time per jump call; changes float rounding, so off by default)
+        self.jumpBasinMean = False
         self.focusePeriod  = 2
         self.alwaysAccept = True
         ## The ML related parameter
@@ -522,6 +525,8 @@ class HyperHeuristic(Algorithm):
     def solve(self, verbose : bool = True) :
         # Get problem data
         (self.DEMANDS, self.SERVICE_TIMES, self.TIME_WINDOWS, self.DISTANCE_MATRIX, self.VEHICULE_CAPACITY, self.NUMBER_VEHICULES) = get_instance_settings(self.instance)
+        for layer in getattr(self.E2E_model, 'transs', []) :
+            layer.basin_mean_shortcut = bool(self.jumpBasinMean)
         self.history._init_constants(NUMBER_NODES=self.instance.nNodes, NUMBER_VEHICLES=self.instance.nVehicles,
                                      MAX_SAMPLES=self.maxPSGsamples, MAX_SOLUTIONS=self.maxPSGsolutions)
 
