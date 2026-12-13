@@ -83,11 +83,13 @@ so.
      2022 on MIS tree search, and Angelini & Ricci-Tersenghi 2023 on
      physics-inspired GNNs.
 3. **The search procedure often carries more weight than the learned part.**
-   - For heatmap + MCTS on TSP, two independent studies find that a parameter-free
-     k-nearest-neighbour heatmap, paired with a well-tuned search, matches or beats
-     the learned heatmaps (Xia et al. ICML 2024; Pan et al. ICLR 2026).
+   - For heatmap + MCTS on TSP, two independent studies find that a simple
+     non-learned heatmap matches or beats the learned ones. Xia et al. (ICML 2024)
+     use a distance-based heatmap; Pan et al. (ICLR 2026) use a parameter-free
+     k-nearest-neighbour heatmap with a well-tuned MCTS.
    - For MIS, the GCN in the guided tree search of Li et al. 2018 can be replaced
-     by random values with no loss (Böther et al. 2022).
+     by random values; the search relies on graph kernelization instead (Böther et
+     al. 2022).
 4. **Hybrids with strong classical solvers are where learned components most
    reliably add value.**
    - The learned component guides a solver that is already state-of-the-art: edge
@@ -121,7 +123,7 @@ so.
 
 **Lineage.**
 
-- Pointer Networks (Vinyals et al. 2015) and Bello et al. 2016 introduced
+- Pointer Networks (Vinyals et al. 2015) and Bello et al. 2017 introduced
   sequence-to-sequence construction.
 - Nazari et al. 2018 and Kool et al.'s Attention Model (ICLR 2019) set the
   encoder-decoder template for routing.
@@ -172,9 +174,9 @@ compute on search:
   Collaborative Neural Framework (NeurIPS 2024) defends against such perturbations
   with ensembles.
 
-The common finding is that a constructive model plus a few minutes of test-time
-search closes much of the gap to LKH-3 on in-distribution instances. The cost is
-runtime that is no longer "milliseconds per instance".
+These papers report that adding test-time search to a constructive model closes
+much of its remaining gap on in-distribution instances. The cost is runtime that is
+no longer "milliseconds per instance".
 
 ### 3.3 Heatmaps, non-autoregressive prediction and search (`NAR`)
 
@@ -186,8 +188,8 @@ These methods predict an edge or node score matrix once, then decode it with sea
   DIFUSCO started the diffusion line.
 - **Diffusion line:** T2T and Fast T2T (gradient search at test time, consistency
   models), COExpander (ICML 2025), StruDiCO and generation-as-search-operator
-  (NeurIPS 2025), NEXCO (ICLR 2026). All of these spend test-time compute inside the
-  diffusion process.
+  (NeurIPS 2025), NEXCO (ICLR 2026). These works spend more test-time compute on
+  generation and search rather than on a single denoising pass.
 - **Heatmap-guided metaheuristics:** DeepACO (NeurIPS 2023) and GFACS (AISTATS 2024)
   feed a learned heatmap into ant colony optimization.
 - **Critique:** two papers dispute how much the learned heatmap contributes; see
