@@ -69,7 +69,7 @@ The Python heuristics are not the bottleneck on CPU. On the H100 they are, toget
 Setup: all 1000 VRPTW-100 instances (MVMoE_data), 2 seeds each, stock vs active, 1000 iterations,
 no early stop, cuda on H100 1g.10gb slices with 4 cores (Slurm array 10430773, 4000 solves).
 Code: branch inference-speed/active-basin-ab at 5d4a20b5 with the PR #12 head (b0d0b93c) merged,
-i.e. main's search code before PR #16. Plan reviewed by an advisor before running: non-inferiority
+i.e. main's search code before PR #16. Test fixed before running: non-inferiority
 with a 0.15 pp margin, per-instance mean over seeds. Analysis: `scripts/profiling/ab_analyze.py`.
 
 | | stock | active only |
