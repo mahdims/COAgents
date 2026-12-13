@@ -26,6 +26,8 @@ import torch as th
 
 import HyperHeuristic as HHmod
 import historyHH as HISTmod
+# Moves and embeddings go through the problem adapter on newer checkouts
+MOVESmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "applyHeuristics") else HHmod
 import inferance as INF
 from datastructures import Sample
 from InstanceReader import InstanceReader
@@ -128,7 +130,7 @@ def install_timers():
     H.predictJump = timed("stage.predictJump(total)", H.predictJump)
     H.predictBeam = timed("stage.predictBeam(total)", H.predictBeam)
     # pieces
-    orig_apply = HHmod.applyHeuristics
+    orig_apply = MOVESmod.applyHeuristics
     def apply(idx, sol):
         t0 = time.perf_counter()
         r = orig_apply(idx, sol)
@@ -136,8 +138,8 @@ def install_timers():
         T["heur.total"] += dt; C["heur.total"] += 1
         T[f"heur.{idx:02d}"] += dt; C[f"heur.{idx:02d}"] += 1
         return r
-    HHmod.applyHeuristics = apply
-    HHmod.embed_sample = timed("psg.embed_sample", HHmod.embed_sample)
+    MOVESmod.applyHeuristics = apply
+    MOVESmod.embed_sample = timed("psg.embed_sample", MOVESmod.embed_sample)
     HISTmod.get_rw_landing_probs = timed("psg.rw_landing_probs", HISTmod.get_rw_landing_probs)
     HH = HISTmod.HistoryHH
     HH.update = timed("psg.history.update(total)", HH.update)
