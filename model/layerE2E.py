@@ -97,6 +97,43 @@ class E2ENet(th.nn.Module) :
         # Debugging
         #self.debug_layers = []
 
+    # The part of the forward pass that mixes solutions (GGCN and block transformer).
+    # Returns the initial node embedding and the output of every transformer layer,
+    # each shaped [S, l, v_dim]. The DACT layers and the decoder read these one
+    # solution at a time, so forward_rows can be applied to any subset of solutions.
+    def forward_backbone(self, batch : Sample) -> typing.Tuple[ th.FloatTensor, typing.List[ th.FloatTensor ] ] :
+        # Block sizes are read once on the host, and the index and mask tensors are built
+        # there and sent once: reading sizes or uploading inside the layers would make
+        # the device wait each time.
+        n = batch.n.cpu() ; l = int(batch.l[0]) ; S = int(n.sum())
+        sc_indx  = th.arange(S, dtype=th.long).repeat_interleave(l, 0).to(batch.v.device)
+        block_indices = th.repeat_interleave(th.arange(len(n), dtype=th.long), n)
+        attn_mask = (block_indices.unsqueeze(1) != block_indices.unsqueeze(0)).unsqueeze(0).to(batch.v.device)
+        vf = self.cyclic_embedding.forward_fe(batch.v[:, : self.vi_dim])
+        v  = th.cat((vf, batch.v[:, self.vi_dim :]), dim=1)
+        (u, ez) = self.graph_embedding.forward(batch.u[:, : self.ui_dim], batch.u[:, self.ui_dim :], batch.e)
+        layers = []
+        u_ = u ; v_ = v
+        for (ggcnn, trans) in zip(self.ggcnns, self.transs) :
+            (u_, v_) = ggcnn.forward(n, l, u_, v_, ez, batch.e, sc_indx)
+            v_       = trans.forward(n, l, u_, v_, attn_mask=attn_mask)
+            layers.append(v_.view(S, l, -1))
+        return (v.view(S, l, -1), layers)
+
+    # Heat-map logits [len(rows), l * l] of the solutions listed in rows.
+    # Same values as the corresponding rows of forward(), without the N x N
+    # tensors of the other solutions.
+    def forward_rows(self, v0 : th.FloatTensor, layers : typing.List[ th.FloatTensor ],
+                           rows : typing.Sequence[ int ]) -> th.FloatTensor :
+        l = v0.shape[1]
+        # Sizes stay on the host: the DACT layers only read them
+        n = th.tensor([len(rows)], dtype=th.long)
+        lt = th.tensor([l], dtype=th.long)
+        _v = v0[rows].reshape(-1, v0.shape[-1])
+        for (dact, v_layer) in zip(self.dacts, layers) :
+            _v = dact.forward(n, lt, v_layer[rows].reshape(-1, v0.shape[-1]), _v)
+        return self.decoder.forward(n, lt, layers[-1][rows].reshape(-1, v0.shape[-1]), _v)
+
     # forward routine
     def forward(self, batch : Sample) -> typing.Union[ typing.Tuple[th.LongTensor, th.LongTensor], th.FloatTensor ] :
         # Precompute graph comvolution indices

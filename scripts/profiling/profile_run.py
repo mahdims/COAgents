@@ -9,7 +9,9 @@ record with:
     jump agent inference, local-search heuristics, jump decoding
     (predictJump / predictBeam, which includes its own inference),
     ALNS warm start
-  * peak process RSS, and on MPS / CUDA the peak device memory seen
+  * peak process RSS, and device memory: on CUDA the peak allocated, on MPS
+    the largest driver allocation seen right after a network call (MPS has no
+    peak counter, so short-lived tensors inside a call are not captured)
 
 Use --cprofile to also dump a cProfile file for snakeviz / pstats.
 
@@ -38,7 +40,7 @@ def parse_args() :
     p.add_argument("-i", "--instance", default="instance_0")
     p.add_argument("-t", "--problem_type", default="vrptw", choices=["vrptw", "cvrp"])
     p.add_argument("--device", default="auto", choices=["auto", "cpu", "mps", "cuda"],
-                   help="auto = cuda, else mps, else cpu")
+                   help="auto (default) = CUDA if present, else the Mac GPU (MPS), else CPU")
     p.add_argument("--iters", type=int, default=50, help="iteration limit (paper: 1000)")
     p.add_argument("--time_limit", type=float, default=600.0, help="seconds (paper: 2000)")
     p.add_argument("--seed", type=int, default=0)
@@ -96,6 +98,21 @@ def main() :
 
     HHmod.model_inference     = timed("nsa_msa_inference", HHmod.model_inference, sync=True)
     HHmod.E2E_model_inference = timed("jump_inference",    HHmod.E2E_model_inference, sync=True)
+
+    # The jump step prepares the heat-map inference once and then asks for the
+    # heat-maps it needs; both parts count as jump inference, as one call.
+    prepare_heatmaps = timed("jump_inference", HHmod.E2E_heatmap_function, sync=True)
+    def timed_heatmap_function(*a, **k) :
+        (n_solutions, heatmaps) = prepare_heatmaps(*a, **k)
+        def timed_heatmaps(rows) :
+            t0 = time.perf_counter()
+            r = heatmaps(rows)
+            dev_sync()
+            stats["jump_inference"][0] += time.perf_counter() - t0
+            peak_dev[0] = max(peak_dev[0], dev_mem())
+            return r
+        return (n_solutions, timed_heatmaps)
+    HHmod.E2E_heatmap_function = timed_heatmap_function
     HHmod.applyHeuristics     = timed("local_search_heuristics", HHmod.applyHeuristics)
     HyperHeuristic.predictMove = timed("predictMove_total", HyperHeuristic.predictMove)
     HyperHeuristic.predictJump = timed("predictJump_total", HyperHeuristic.predictJump)
@@ -155,6 +172,7 @@ def main() :
                    for k, v in sorted(stats.items())},
         "peak_rss_mb": round(rss_mb, 1),
         "peak_device_mb": round(peak_dev[0] / 2**20, 1),
+        "device_mem_kind": {"cuda": "peak", "mps": "max_allocated_after_call"}.get(dev_kind, "none"),
     }
     print("PROFILE " + json.dumps(rec))
     if args.out :

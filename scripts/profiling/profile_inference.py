@@ -76,7 +76,7 @@ def model_inference(batches, model, device_ids=None):
             out.append(p.cpu().numpy())
             t3 = time.perf_counter()
             T["nn.moves.to_device"] += t1 - t0; T["nn.moves.forward"] += t2 - t1; T["nn.moves.to_cpu"] += t3 - t2
-            C["nn.moves.forward"] += 1
+            for k in ("nn.moves.to_device", "nn.moves.forward", "nn.moves.to_cpu"): C[k] += 1
             TRACE.append(("moves", int(s.n.sum()), int(len(s.n)), t2 - t1))
     return out
 
@@ -93,24 +93,35 @@ def E2E_model_inference(test_samples, model, device_ids=None):
         o = o.cpu().numpy()
         t3 = time.perf_counter()
     T["nn.jump.to_device"] += t1 - t0; T["nn.jump.forward"] += t2 - t1; T["nn.jump.to_cpu"] += t3 - t2
-    C["nn.jump.forward"] += 1
+    for k in ("nn.jump.to_device", "nn.jump.forward", "nn.jump.to_cpu"): C[k] += 1
     TRACE.append(("jump", int(test_samples[0].n.sum()), int(len(test_samples[0].n)), t2 - t1))
     return o
 
 
-def install_compat():
-    """numpy >= 2 no longer lets a numpy bool index a list; historyHH.update relies on it
-    (`del self[np.argmax(...) < n]`). Keep the numpy 1.x behaviour so long runs do not crash."""
-    def _delitem(self, i):
-        list.__delitem__(self, int(i) if isinstance(i, np.bool_) else i)
-    HISTmod.HistoryHH.__delitem__ = _delitem
+def timed_heatmap_function(orig):
+    """Wrap E2E_heatmap_function: time the backbone pass and each row request separately."""
+    def wrapper(sample, model, device_ids=None):
+        os.environ["COAGENTS_DEVICE"] = DEVICE.type
+        t0 = time.perf_counter()
+        (n_sol, rows_fn) = orig(sample, model, device_ids=[-1 if DEVICE.type == "cpu" else 0])
+        _sync(); t1 = time.perf_counter()
+        T["nn.jump.backbone"] += t1 - t0; C["nn.jump.backbone"] += 1
+        TRACE.append(("jump", int(sample.n.sum()), int(len(sample.n)), t1 - t0))
+        def rows(r):
+            t2 = time.perf_counter()
+            out = rows_fn(r)
+            t3 = time.perf_counter()
+            T["nn.jump.rows"] += t3 - t2; C["nn.jump.rows"] += 1
+            return out
+        return (n_sol, rows)
+    return wrapper
 
 
 def install_timers():
-    install_compat()
     H = HHmod.HyperHeuristic
     HHmod.model_inference = model_inference
     HHmod.E2E_model_inference = E2E_model_inference
+    HHmod.E2E_heatmap_function = timed_heatmap_function(HHmod.E2E_heatmap_function)
     # top-level stages
     H.intialPhase = timed("stage.warmstart_ALNS", H.intialPhase)
     H.predictMove = timed("stage.predictMove(total)", H.predictMove)

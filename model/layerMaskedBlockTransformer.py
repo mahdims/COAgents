@@ -5,6 +5,7 @@ import typing
 import torch as th
 import math
 from collections import OrderedDict
+from rowwise import apply_rowwise
 
 
 def simple_normalized_aggregation(n : th.LongTensor, l : int, z_nheads : int, z : th.FloatTensor) -> th.FloatTensor :
@@ -28,7 +29,7 @@ class MaskedBlockTransformer(th.nn.Module) :
 
         self.Z = th.nn.Sequential(OrderedDict([
             ('linear1',  th.nn.Linear((self.u_dim + self.v_dim), 2 * (self.u_dim + self.v_dim), bias=True, dtype=th.float32)),
-            ('relu1',    th.nn.ReLU()),
+            ('relu1',    th.nn.ReLU(inplace=True)),
             ('linear2',  th.nn.Linear(2 * (self.u_dim + self.v_dim),  self.z_dim,               bias=True, dtype=th.float32))
         ]))
 
@@ -38,7 +39,7 @@ class MaskedBlockTransformer(th.nn.Module) :
 
         self.F = th.nn.Sequential(OrderedDict([
             ('linear1',  th.nn.Linear(v_dim, 2 * (v_dim + v_dim), bias=True, dtype=th.float32)),
-            ('relu1',    th.nn.ReLU()),
+            ('relu1',    th.nn.ReLU(inplace=True)),
             ('linear2',  th.nn.Linear(2 * (v_dim + v_dim), v_dim, bias=True, dtype=th.float32))
         ]))
         th.nn.init.xavier_uniform_(self.Z[0].weight.data) ; th.nn.init.zeros_(self.Z[0].bias)
@@ -65,6 +66,7 @@ class MaskedBlockTransformer(th.nn.Module) :
                 u : th.FloatTensor,
                 v : th.FloatTensor,
                 debug_layers : typing.Optional[typing.List[typing.Tuple[str, th.Tensor ]]] = None,
+                attn_mask : typing.Optional[th.BoolTensor] = None, # [1, N, N] block mask, built here if not given
                 ) -> th.FloatTensor:
         assert not v.size(-1) % self.nheads , "The dimension of v tensor should be divisible by the number of heads."
         # Debug
@@ -84,9 +86,10 @@ class MaskedBlockTransformer(th.nn.Module) :
         #debug_layers.append(("k", k)) ; k.retain_grad()
 
         # Compute attention mask
-        block_indices  = th.repeat_interleave(th.arange(len(n), dtype=th.long, device=n.device), n)
-        attn_mask = (block_indices.unsqueeze(1) != block_indices.unsqueeze(0))
-        attn_mask = attn_mask.unsqueeze(0)  # adds head dimensions
+        if attn_mask is None :
+            block_indices  = th.repeat_interleave(th.arange(len(n), dtype=th.long, device=n.device), n)
+            attn_mask = (block_indices.unsqueeze(1) != block_indices.unsqueeze(0))
+            attn_mask = attn_mask.unsqueeze(0).to(q.device)  # adds head dimensions
         # Compute masked attention matrix
         attn_matrix = th.bmm(q, k.transpose(1, 2))
         attn_matrix = attn_matrix.masked_fill(attn_mask, float('-inf')) # H x N x N
@@ -115,7 +118,7 @@ class MaskedBlockTransformer(th.nn.Module) :
         #vo = self.bn_node_vo(v + vo)
 
         # Project batch the output
-        v_new = self.F.forward(vo)
+        v_new = apply_rowwise(self.F, vo, l)
         # Debug
         #debug_layers.append(("v_new", v_new)) ; v_new.retain_grad()
 

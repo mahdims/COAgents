@@ -13,9 +13,6 @@ Variants (same instances, same seeds, fixed iteration budget, no early stop):
     active        moves model sees only the active basin, pooling as released
     fixed         full history, pooling index changed to repeat_interleave
     fixed_active  both
-A `+jcache` suffix on any variant also caches the jump network per basin: its output
-for a basin does not depend on the other basins, so heat-maps of purged historical
-basins are computed once and only new or changed basins are run (e.g. `active+jcache`).
 
 Usage (repo root):
     python scripts/profiling/ab_moves_input.py -n 16 --procs 8 --out ab_moves.json
@@ -71,27 +68,7 @@ def worker(job):
         return upd(self, vertex, heuristic, sample)
     traj_calls = []
     P.HISTmod.HistoryHH.update = update_logged
-    if variant.endswith("+jcache"):
-        variant_base = variant[:-len("+jcache")]
-        full_jump = HHmod.E2E_model_inference
-        cache = {}
-        def cached_jump(test_samples, model, device_ids=None):
-            s = test_samples[0]
-            outs, live = [], set()
-            for b in range(len(s.n)):
-                sb, n0, n1 = Cb.block(s, b)
-                key = (sb.u.tobytes(), sb.v.tobytes(), sb.e.tobytes())
-                live.add(key)
-                if key not in cache:
-                    cache[key] = full_jump([sb], model)
-                outs.append(cache[key])
-            for key in list(cache):
-                if key not in live: del cache[key]
-            return np.concatenate(outs, axis=0)
-        HHmod.E2E_model_inference = cached_jump
-    else:
-        variant_base = variant
-    if variant_base.endswith("active"):
+    if variant.endswith("active"):
         full_inference = HHmod.model_inference
         def active_inference(batches, model, device_ids=None):
             s = batches[0]
@@ -116,7 +93,7 @@ def worker(job):
     if rep: variant = variant + "_rep"
     r.update(traj=traj, n_solutions=len(traj_calls))
     r.update(variant=variant, instance=k, seed_id=seed_id, seed=seed, device=a.device, bks=bks, gap_bks=(r["cost"] - bks) / bks,
-             t_moves=P.T["nn.moves.forward"], t_jump=P.T["nn.jump.forward"], t_heur=P.T["heur.total"],
+             t_moves=P.T["nn.moves.forward"], t_jump=P.T["nn.jump.backbone"] + P.T["nn.jump.rows"], t_heur=P.T["heur.total"],
              t_beam=P.T["jump.beam_search"])
     return r
 

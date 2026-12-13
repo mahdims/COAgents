@@ -7,7 +7,7 @@
 #SBATCH --job-name=coagents-test
 #SBATCH --gpus=nvidia_h100_80gb_hbm3_1g.10gb:1
 #SBATCH --cpus-per-task=2
-#SBATCH --mem=8G
+#SBATCH --mem=4G                 # peak RSS 1.4 GB in the test runs
 #SBATCH --time=00:15:00
 #SBATCH --output=%x_%j.out
 

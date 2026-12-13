@@ -84,9 +84,15 @@ if __name__ == "__main__":
     ap.add_argument("--device", default="cpu")
     a = ap.parse_args()
     P.DEVICE = th.device(a.device)
+    os.environ["COAGENTS_DEVICE"] = a.device
     model = INF.build_load_model(f"/{a.problem_type}/checkpoints/").to(P.DEVICE).eval()
     modelE2E = INF.build_load_E2E_model(f"/{a.problem_type}/checkpointsE2E/").to(P.DEVICE).eval()
     HHmod.model_inference = moves_inference
     HHmod.E2E_model_inference = jump_inference
+    heatmap_function = HHmod.E2E_heatmap_function
+    def checked_heatmap_function(sample, model, device_ids=None):
+        jump_inference([sample], model)          # per-basin check on the full output
+        return heatmap_function(sample, model, device_ids=[-1 if P.DEVICE.type == "cpu" else 0])
+    HHmod.E2E_heatmap_function = checked_heatmap_function
     r = P.run_instance(a.instance, a.data_dir, a.problem_type, model, modelE2E, None, a.iters, 1e9, 1234)
     print(json.dumps(dict(run=r, stats=STATS), indent=1))

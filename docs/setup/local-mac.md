@@ -35,14 +35,19 @@ Device selection is in `model/inferance.py:resolve_device`. Device id `-1` means
 any other id means CUDA if present, else MPS, else CPU. `COAGENTS_DEVICE=cpu|mps|cuda`
 overrides it.
 
-**Use CPU on the Mac.** For N = 50 and N = 100 the CPU is 2 to 3.5 times faster than MPS
-(table below). The models run once per iteration on one small batch, so MPS launch
-overhead dominates.
+**The GPU is the default.** `RunHH.py` (default `-g 0`) and `profile_run.py`
+(default `--device auto`) both use MPS on a Mac. At N = 50 and N = 100 MPS is currently
+2 to 3.5 times slower than CPU (table below): the models run once per iteration on one
+small batch, so MPS launch overhead dominates. Closing that gap is tracked by the
+inference-speed work. Pass `-g -1` or `--device cpu` for CPU runs.
 
 ## 3. One run end to end
 
 ```bash
-# Paper settings (up to 1000 iterations or 2000 s), verbose trace, CPU
+# Paper settings (up to 1000 iterations or 2000 s), verbose trace, Mac GPU
+./.venv/bin/python RunHH.py -d ./dataset/MVMoE_data_50/ -i instance_0 -t vrptw
+
+# Same on CPU
 ./.venv/bin/python RunHH.py -d ./dataset/MVMoE_data_50/ -i instance_0 -t vrptw -g -1
 ```
 
@@ -59,19 +64,19 @@ budget and prints one JSON record starting with `PROFILE`:
 - `peak_rss_mb` (process) and `peak_device_mb` (MPS driver or CUDA peak)
 
 ```bash
-# Small, repeatable baseline: VRPTW N=50, 200 iterations, CPU
+# Small, repeatable baseline: VRPTW N=50, 200 iterations, Mac GPU (default)
 ./.venv/bin/python -W ignore scripts/profiling/profile_run.py \
     -d dataset/MVMoE_data_50 -i instance_0 -t vrptw \
-    --device cpu --iters 200 --seed 0 --no_bks_stop --quiet \
+    --iters 200 --seed 0 --no_bks_stop --quiet \
     --out profiles/baseline.jsonl
 
-# Same on MPS
+# Same on CPU
 ./.venv/bin/python -W ignore scripts/profiling/profile_run.py \
-    -d dataset/MVMoE_data_50 --device mps --iters 200 --no_bks_stop --quiet
+    -d dataset/MVMoE_data_50 --device cpu --iters 200 --no_bks_stop --quiet
 
 # Function-level breakdown (view with: python -m pstats profiles/run.prof, or snakeviz)
 ./.venv/bin/python -W ignore scripts/profiling/profile_run.py \
-    -d dataset/MVMoE_data_50 --device cpu --iters 200 --no_bks_stop --quiet \
+    -d dataset/MVMoE_data_50 --iters 200 --no_bks_stop --quiet \
     --cprofile profiles/run.prof
 ```
 

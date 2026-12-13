@@ -6,11 +6,17 @@ Sub-commands (run from the repo root with the project Python):
           basins B, the solutions per basin and the total S. Optionally saves
           the history sample of every jump for the `check` command.
   peak    One forward pass on a synthetic history of a given size (S, N, B) in
-          this process; prints the peak RSS added on top of the loaded models.
+          this process; prints the peak RSS added on top of the loaded models
+          (and device memory: a true peak on CUDA, the allocation left after
+          the call on MPS).
   sweep   Runs `peak` in a fresh process for a grid of sizes and variants.
   check   On samples saved by `trace`: compare the stock jump inference with
           the row-restricted and chunked versions (max abs difference, same
           chosen heat-map, same decoded routes).
+
+The row-restricted call is what the solver uses. `jump_chunk` and the chunked
+part of `check` use a float32 matrix-product form of the Hellinger rule, which
+is not the solver's selector (that one applies the original formula per chunk).
 
 Variants of `peak`:
   moves            stock node/move model call
@@ -53,37 +59,13 @@ def rss_mb() :
 # Row-restricted jump inference
 # ---------------------------------------------------------------------------
 def jump_backbone(model, batch) :
-    """Run the part of E2ENet that mixes solutions (GGCN + block transformer).
-
-    Returns the initial node embedding and the per-layer transformer outputs,
-    each shaped [S, l, v_dim]. The DACT encoder and the decoder only read these
-    per solution, so they can be applied to any subset of rows afterwards.
-    """
-    import torch as th
-    l = int(batch.l[0].item()) ; S = int(batch.n.sum().item())
-    sc_indx = th.arange(S, dtype=th.long, device=batch.n.device).repeat_interleave(l, 0)
-    vf = model.cyclic_embedding.forward_fe(batch.v[:, : model.vi_dim])
-    v = th.cat((vf, batch.v[:, model.vi_dim :]), dim=1)
-    (u, ez) = model.graph_embedding.forward(batch.u[:, : model.ui_dim], batch.u[:, model.ui_dim :], batch.e)
-    layers = []
-    u_ = u ; v_ = v
-    for (ggcnn, trans) in zip(model.ggcnns, model.transs) :
-        (u_, v_) = ggcnn.forward(batch.n, l, u_, v_, ez, batch.e, sc_indx)
-        v_ = trans.forward(batch.n, l, u_, v_)
-        layers.append(v_.view(S, l, -1))
-    return v.view(S, l, -1), layers
+    """Solution-mixing part of E2ENet: initial embedding and per-layer outputs, each [S, l, v_dim]."""
+    return model.forward_backbone(batch)
 
 
 def jump_rows(model, v0, layers, rows) :
     """Heat-map logits [len(rows), l*l] for the given solution indices."""
-    import torch as th
-    l = v0.shape[1]
-    n = th.tensor([len(rows)], dtype=th.long, device=v0.device)
-    lt = th.tensor([l], dtype=th.long, device=v0.device)
-    _v = v0[rows].reshape(-1, v0.shape[-1])
-    for (dact, v_layer) in zip(model.dacts, layers) :
-        _v = dact.forward(n, lt, v_layer[rows].reshape(-1, v0.shape[-1]), _v)
-    return model.decoder.forward(n, lt, layers[-1][rows].reshape(-1, v0.shape[-1]), _v)
+    return model.forward_rows(v0, layers, rows)
 
 
 def to_device(sample, device) :
@@ -208,10 +190,11 @@ def load_models(problem_type, device_kind) :
 def cmd_peak(args) :
     import numpy as np
     import torch as th
-    if args.threads > 0 :
-        th.set_num_threads(args.threads)
     from inferance import model_inference, E2E_model_inference
     (model, modelE2E, device, gpu_id) = load_models(args.problem_type, args.device)
+    # Importing the model code resets torch to one thread, so set the count afterwards.
+    if args.threads > 0 :
+        th.set_num_threads(args.threads)
     sample = synthetic_sample(args.S, args.N, args.B)
     refs = synthetic_references(args.B, args.N)
     # Warm up on a tiny history so lazy allocations do not count as the peak.
@@ -222,6 +205,9 @@ def cmd_peak(args) :
     if args.variant.startswith("hellinger") :
         preds = np.random.default_rng(1).random((args.S, args.N * args.N), dtype=np.float32)
 
+    # CUDA reports a true peak. MPS only exposes the driver's current allocation,
+    # read here after the call: it misses freed temporaries and includes cached blocks.
+    device_mem_kind = {"cuda": "peak", "mps": "allocated_after_call"}.get(device.type, "none")
     def dev_peak() :
         if device.type == "cuda" : return th.cuda.max_memory_allocated() / 2**20
         if device.type == "mps"  : return th.mps.driver_allocated_memory() / 2**20
@@ -239,7 +225,7 @@ def cmd_peak(args) :
     rec = {"variant": args.variant, "S": args.S, "N": args.N, "B": args.B, "device": device.type,
            "threads": th.get_num_threads(), "seconds": round(time.perf_counter() - t0, 3),
            "peak_rss_added_mb": round(rss_mb() - base, 1), "base_rss_mb": round(base, 1),
-           "peak_device_added_mb": round(dev_peak() - base_dev, 1)}
+           "device_added_mb": round(dev_peak() - base_dev, 1), "device_mem_kind": device_mem_kind}
     print("PEAK " + json.dumps(rec))
 
 
@@ -283,7 +269,7 @@ def cmd_trace(args) :
                             "seconds": round(time.perf_counter() - t0, 4), "rss_mb": round(rss_mb(), 1)})
             if kind == "jump" and args.save_jumps :
                 os.makedirs(args.save_jumps, exist_ok=True)
-                state = {"sample": s,
+                state = {"sample": s, "data_dir": args.data_dir, "instance": args.instance,
                          "costs": [alg.history.get_cost(i) for i in range(len(alg.history))],
                          "t": [h.t for h in alg.history], "nodes": alg.history.NUMBER_NODES}
                 with open(path.join(args.save_jumps, f"jump_{jump_no[0]:03d}.pkl"), "wb") as f :
@@ -293,9 +279,11 @@ def cmd_trace(args) :
         return wrapper
 
     HHmod.model_inference = traced("moves", HHmod.model_inference)
-    e2e = HHmod.E2E_model_inference
-    jump_traced = traced("jump", lambda samples, **k : e2e(test_samples=samples, **k))
-    HHmod.E2E_model_inference = lambda test_samples, **k : jump_traced(test_samples, **k)
+    # The jump step prepares heat-map inference once per call; `seconds` of a jump
+    # record covers that preparation, not the heat-maps computed from it afterwards.
+    prepare = HHmod.E2E_heatmap_function
+    jump_traced = traced("jump", lambda samples, **k : prepare(samples[0], **k))
+    HHmod.E2E_heatmap_function = lambda sample, **k : jump_traced([sample,], **k)
 
     data_dir = path.join(REPO, args.data_dir) if not path.isabs(args.data_dir) else args.data_dir
     inst = InstanceReader(path.join(data_dir, f"{args.instance}.txt"))
@@ -329,15 +317,25 @@ def cmd_check(args) :
     from inferance import E2E_model_inference, construct_routes_from_predictions, get_instance_settings
     from InstanceReader import InstanceReader
     (_, modelE2E, device, gpu_id) = load_models(args.problem_type, args.device)
-    data_dir = path.join(REPO, args.data_dir) if not path.isabs(args.data_dir) else args.data_dir
-    inst = InstanceReader(path.join(data_dir, f"{args.instance}.txt"))
-    inst.setDistanceType(True) ; inst.read() ; inst.BuildPyVRPData()
-    (DEM, SRV, TW, DIST, CAP, _) = get_instance_settings(inst)
-    decode = lambda p, N : construct_routes_from_predictions(p.reshape(N, N), DEM, TW, SRV, DIST, CAP)
+    decoders = {}
+
+    def decoder_for(data_dir, instance) :
+        """Greedy route decoder for one instance; read once per (data_dir, instance)."""
+        if (data_dir, instance) not in decoders :
+            full_dir = path.join(REPO, data_dir) if not path.isabs(data_dir) else data_dir
+            inst = InstanceReader(path.join(full_dir, f"{instance}.txt"))
+            inst.setDistanceType(True) ; inst.read() ; inst.BuildPyVRPData()
+            (DEM, SRV, TW, DIST, CAP, _) = get_instance_settings(inst)
+            decoders[(data_dir, instance)] = lambda p, N : construct_routes_from_predictions(p.reshape(N, N), DEM, TW, SRV, DIST, CAP)
+        return decoders[(data_dir, instance)]
+
     for fname in sorted(glob.glob(path.join(args.samples, "jump_*.pkl"))) :
         with open(fname, "rb") as f :
             st = pickle.load(f)
         (sample, N) = (st["sample"], st["nodes"])
+        # -d / -i override the instance recorded by `trace`; samples without one use the default.
+        decode = decoder_for(args.data_dir or st.get("data_dir", "dataset/MVMoE_data"),
+                             args.instance or st.get("instance", "instance_0"))
         local_area = int(sample.n[:-1].sum())
         full = E2E_model_inference(test_samples=[sample,], model=modelE2E, device_ids=[gpu_id,])
         # Simple / beam selector: the best solution of the active basin.
@@ -398,10 +396,12 @@ def main() :
     q.add_argument("--N", type=int, nargs="+", default=[101])
     q.add_argument("--B", type=int, default=32)
 
-    for name in ("trace", "check") :
-        q = sub.add_parser(name) ; common(q)
-        q.add_argument("-d", "--data_dir", default="dataset/MVMoE_data")
-        q.add_argument("-i", "--instance", default="instance_0")
+    q = sub.add_parser("trace") ; common(q)
+    q.add_argument("-d", "--data_dir", default="dataset/MVMoE_data")
+    q.add_argument("-i", "--instance", default="instance_0")
+    q = sub.add_parser("check") ; common(q)
+    q.add_argument("-d", "--data_dir", default="", help="override the data set stored in the samples")
+    q.add_argument("-i", "--instance", default="", help="override the instance stored in the samples")
     q = sub.choices["trace"]
     q.add_argument("--iters", type=int, default=600) ; q.add_argument("--time_limit", type=float, default=3600.0)
     q.add_argument("--seed", type=int, default=0)
