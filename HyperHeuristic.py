@@ -22,13 +22,13 @@ from inferance import model_inference, build_load_model, build_load_E2E_model, d
 from historyHH import HistoryHH
 from beamHH import list_routes, constrainedBeamHH
 from distoryHH import destroy_edges, adj_matrix_to_routes, complete_solution,  route_to_adj_matrix, build_combined_score, ruin_repair
-from problems.vrp import VRPAdapter
+from problems.vrp import VRPAdapter, VRPHeatmapModule
 
 BASEDIR = path.dirname(path.dirname(path.abspath(__file__)))
 
 class HyperHeuristic(Algorithm):
     def __init__(self, instance : ParameterReader, model : th.nn.Module, modelE2E : th.nn.Module, problem_type : str, device_id : int = 0, verbose : bool = True,
-                 adapter = None) -> None :
+                 adapter = None, module = None) -> None :
         if verbose :
             print('''
         HyperHeuristic Version 1.0.1
@@ -72,14 +72,6 @@ class HyperHeuristic(Algorithm):
         self.temperature = 2
         self.maxPSGsamples = 32 # This is the maximal number of samples in history
         self.maxPSGsolutions = 96 # This is the maximal number of nodes in one search graph
-        # Hellinger jump options. 'stock' reproduces the released behaviour, in which the
-        # reference mask is inverted with ~ on uint8 (254/255 instead of 0/1); 'binary' uses
-        # a 0/1 complement. Candidates: 'all' solutions, or each basin's best solution.
-        self.hellingerReference  = 'stock'
-        self.hellingerCandidates = 'all'
-        # Replace the jump network's zero-weight attention by a basin mean (less memory and
-        # time per jump call; changes float rounding, so off by default)
-        self.jumpBasinMean = False
         self.focusePeriod  = 2
         self.alwaysAccept = True
         ## The ML related parameter
@@ -90,7 +82,9 @@ class HyperHeuristic(Algorithm):
         self.nodeMoveFrequency = {}
         self.best_local = None
         self.history = HistoryHH(verbose=verbose)
-        self.beam = constrainedBeamHH(instance, beam_width=256)
+        # The jump: decides how to leave a basin and builds the new starting solution.
+        # Its options (e.g. the Hellinger options of the routing jump) are set on self.module.
+        self.module = module if module is not None else VRPHeatmapModule(instance, modelE2E, device_id=device_id)
 
     def setSeed(self, seed: int):
         self.seed = seed
@@ -301,139 +295,6 @@ class HyperHeuristic(Algorithm):
         return self.selectedMove
     
 
-    # This routine drills around the local minimum
-    def predictBeam(self, t : np.ndarray) -> typing.Optional[ Solution ] :
-        # Perform inference of the heat-map model
-        # Only the heat-map of the best solution of the active basin is needed
-        data = self.history.sample()
-        (_, heatmaps) = E2E_heatmap_function(data, model=self.E2E_model, device_ids=[self.device_id,])
-        local_area = data.n[:-1].sum()
-        sol_id = np.argmin(self.history.get_cost(len(self.history) - 1))
-        pa = heatmaps([int(local_area + sol_id),])[0].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
-        # The backbone outputs held by heatmaps are not needed during the beam search
-        del heatmaps, data
-        # Run the constrained beam search on the most mutated routes
-        (cost, t_new) = self.beam.constrained_partial_beam_search_vrp(pa, t)
-        assert (1 + t_new.size - (t_new == t_new[0]).sum() == self.history.NUMBER_NODES).item() , "Inconsistent route generated in the cnstrained beam search"
-        if cost == float('inf') :
-            return None
-        # Wrap the best route in the solution
-        self.beam.solution.routes = list_routes(t_new)
-        self.beam.solution.updateSolution()
-        return self.beam.solution
-
-    def predictJump(self, type : str = 'simple') -> Solution :
-        assert type.lower() == 'simple' or type.lower() == 'hellinger' , "Unknown type of jump filtration: should be either simple or hellinger"
-        data = self.history.sample()
-        local_area = data.n[:-1].sum()
-
-        # Perform inference of the solution-mixing layers; heat-maps are computed on request
-        (n_solutions, heatmaps) = E2E_heatmap_function(data, model=self.E2E_model, device_ids=[self.device_id,])
-
-        # Construct the solution
-        if type.lower() == 'simple' : # simple selector
-            # Strategy 1. Jump *from* the local minimum
-            sol_id = np.argmin(self.history.get_cost(len(self.history) - 1))
-            prediction = heatmaps([int(local_area + sol_id),])[0].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
-            del heatmaps
-        else                        : # Hellinger selector
-            # Strategy 2. Jump *into* the most diverse proposal
-            # Stage 2.1. Create matrices for all discovered minimims
-            reference_solutions = np.zeros(shape=(len(self.history), self.history.NUMBER_NODES, self.history.NUMBER_NODES), dtype=np.bool)
-            for i in range(len(self.history)) :
-                t = self.history[i].t[np.argmin(self.history.get_cost(i)), :]
-                # Mask where at least one element in the pair is not the depot
-                depot = t[0]
-                pairs_first = t[:-1] ; pairs_second = t[1:]
-                mask = (pairs_first != depot) | (pairs_second != depot)
-                reference_solutions[i, pairs_first[mask], pairs_second[mask]] = True
-            reference_solutions = reference_solutions.reshape(len(self.history), -1)
-            # Stage 2.2. Compute generalized cosine distances within the explored set (to debias contributions of similar solutions)
-            # Note. We need to use a symmetric metric that account for normalization otherwise it is problematic to compute dissimilarities
-            reference_solutions = reference_solutions.astype(np.uint8) # uint8 is for performance
-            ref_norm = np.sqrt(np.sum(reference_solutions, axis=1, dtype=np.float32))
-            ref_norm = np.clip(ref_norm[:, None] * ref_norm[None, :], 1e-8, None)
-            # Shared edges are counted in float: a uint8 product wraps above 255 edges
-            ref_float = reference_solutions.astype(np.float32)
-            cos_similarity = (ref_float @ ref_float.T) / ref_norm
-            del ref_float
-            w_k  = 1. / (1.e-8 + cos_similarity.sum(axis=1))
-            # Stage 2.3. Compute generalized weighted Hellinger distances
-            # For each entry (i,j) in the adjacency matrices:
-            #   - If A_ij == 1, compute the term 1 − sqrt(B_ij)
-            #   - If A_ij == 0, compute the term 1 − sqrt(1 - B_ij)
-            # Sum all these terms over all entries (i,j).
-            # The generalized Hellinger distance will be the square root of the resulting sum.
-            if self.hellingerReference == 'binary' :
-                complement = (1 - reference_solutions).astype(np.uint8)
-            else :
-                complement = ~reference_solutions
-            if self.hellingerCandidates == 'basin_best' :
-                offsets = np.concatenate(([0], np.cumsum(data.n[:-1])))
-                candidates = [int(offsets[i] + np.argmin(self.history.get_cost(i))) for i in range(len(self.history))]
-            else :
-                candidates = list(range(n_solutions))
-            # The heat-maps are scored a few solutions at a time and only the most distant one is kept.
-            # The distance formula is the one used for the full set, applied per chunk.
-            # Each reference is applied in turn, so the temporaries are [chunk, N*N] rather than
-            # [chunk, references, N*N]; every sum runs over the same values in the same order.
-            chunk = heatmap_chunk_size(self.history.NUMBER_NODES, len(self.history))
-            best_distance = None ; prediction = None
-            for start in range(0, len(candidates), chunk) :
-                predictions = heatmaps(candidates[start : start + chunk])
-                miss_one  = 1. - np.sqrt(     predictions)
-                miss_zero = 1. - np.sqrt(1. - predictions)
-                term_ones  = np.empty((len(predictions), len(reference_solutions)), dtype=np.result_type(miss_one, reference_solutions))
-                term_zeros = np.empty_like(term_ones)
-                for r in range(len(reference_solutions)) :
-                    term_ones[:, r]  = (miss_one  * reference_solutions[r]).sum(axis=-1)
-                    term_zeros[:, r] = (miss_zero * complement[r]).sum(axis=-1)
-                hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
-                # Stage 2.4. Form the most diverse solution (first maximum, as np.argmax over all solutions)
-                k = np.argmax(hellinger_distance)
-                if best_distance is None or hellinger_distance[k] > best_distance :
-                    best_distance = hellinger_distance[k]
-                    prediction = predictions[k].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES).copy()
-            del heatmaps
-
-        sol = Solution(self.instance)
-        sol.setRandom(self.rand)
-        sol.routes = construct_routes_from_predictions( prediction, self.DEMANDS, self.TIME_WINDOWS, self.SERVICE_TIMES, self.DISTANCE_MATRIX, self.VEHICULE_CAPACITY)
-        sol.updateSolution()
-        return sol
-    
-    def predictdistroy(self, type : str = 'simple') -> Solution :
-        assert type.lower() == 'simple' or type.lower() == 'hellinger' , "Unknown type of jump filtration: should be either simple or hellinger"
-        rate = 0.3
-        if type.lower() == 'simple':
-            rate = 0.3
-        if type.lower() == 'hellinger':
-            rate = 0.5
-        data = self.history.sample()
-        (vertices_map, psg2) = self.history.psg3to2(data)
-        local_area = data.n[:-1].sum()
-
-        # Perform inference
-        predictions1 = E2E_model_inference(test_samples=[psg2,], model=self.E2E_model, device_ids=[self.device_id,])
-        predictions = np.zeros(shape=(data.n.sum(), predictions1.shape[1]), dtype=predictions1[0].dtype)
-        predictions[vertices_map] = predictions1[:]
-
-        sol_id = np.argmin(self.history.get_cost(len(self.history) - 1))
-        prediction = predictions[local_area + sol_id].reshape(self.history.NUMBER_NODES, self.history.NUMBER_NODES)
-        
-        sol = Solution(self.instance)
-        sol.setRandom(self.rand)
-        sol = self.history.get_solution(len(self.history) - 1, sol_id, sol)
-        #sol.routes = ruin_repair(sol.getRoutes(), prediction, self.DEMANDS, self.TIME_WINDOWS, self.SERVICE_TIMES, self.DISTANCE_MATRIX, self.VEHICULE_CAPACITY, 10, 10)
-        currAdj =  route_to_adj_matrix(sol.getRoutes(), sol.param.nNodes)
-        #prediction = build_combined_score(prediction, self.DISTANCE_MATRIX, 0.01, 0.5)
-        currAdj = destroy_edges(currAdj ,  prediction, rate )
-        partial_routes = adj_matrix_to_routes(currAdj)
-        sol.routes = complete_solution(partial_routes , prediction, self.DISTANCE_MATRIX, self.DEMANDS, self.TIME_WINDOWS, self.SERVICE_TIMES, self.VEHICULE_CAPACITY)
-        sol.updateSolution()
-        return sol
-
-    
     def intialPhase(self, current):
         # The starting solution is the root of the first basin
         self.history.update(-1, self.adapter.n_moves, self.adapter.embed(current))
@@ -456,9 +317,7 @@ class HyperHeuristic(Algorithm):
     # Solver routine
     def solve(self, verbose : bool = True) :
         # Get problem data
-        (self.DEMANDS, self.SERVICE_TIMES, self.TIME_WINDOWS, self.DISTANCE_MATRIX, self.VEHICULE_CAPACITY, self.NUMBER_VEHICULES) = get_instance_settings(self.instance)
-        for layer in getattr(self.E2E_model, 'transs', []) :
-            layer.basin_mean_shortcut = bool(self.jumpBasinMean)
+        self.module.prepare()
         self.history._init_constants(NUMBER_NODES=self.instance.nNodes, NUMBER_VEHICLES=self.instance.nVehicles,
                                      MAX_SAMPLES=self.maxPSGsamples, MAX_SOLUTIONS=self.maxPSGsolutions,
                                      adapter=self.adapter)
@@ -508,11 +367,10 @@ class HyperHeuristic(Algorithm):
 
             # Heat-map agents
             if no_update >= 12 or self.history[-1].n == self.history.MAX_SOLUTIONS : # Apply heat-map
-                if self.iter > 127 and (sol := self.predictBeam(self.bestRoute)) != None : # Try constrained beam
-                    if verbose: print("Constrained beam search at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
-                else               : # Try jump
-                    sol = self.predictJump(type='simple' if no_jumps < 2 else 'Hellinger')
-                    if verbose: print("jump at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
+                (sol, kind) = self.module.jump(self.history, self.bestRoute, self.iter, no_jumps, self.rand)
+                if verbose :
+                    if kind == "beam" : print("Constrained beam search at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
+                    else              : print("jump at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
                 # Store new item in the history
                 self.history.update(-1, self.adapter.n_moves, self.adapter.embed(sol))
                 local_minimums.append(self.history.get_cost(len(self.history) - 1)[0])
