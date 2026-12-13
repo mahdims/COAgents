@@ -61,8 +61,8 @@ O(N^2 d) "per invocation". It concludes that the jump decoder is "the only term 
 with instance size".
 
 The code at `main` (commit 6deb4b92) has more terms that grow with N, and the PSG term is
-larger than the paper states. These are observations from reading the code; the
-inference-speed workstream is profiling actual numbers.
+larger than the paper states. These are observations from reading the code; peak
+memory per tensor has not been measured yet.
 
 | Term | Where | What the code builds | Scaling |
 |---|---|---|---|
@@ -87,9 +87,11 @@ solutions, an assumed length) and the hard cap S = 3072.
 At realistic S the per-solution N^2 terms in the jump model dominate, not the PSG
 attention. At N = 1000 the two N^2 rows are about 100x larger: about 23 GB each at S = 700.
 Softmax copies and, in training, stored activations add to this. The dense-masked PSG
-attention matters only when the history is near its cap. The inference-speed smoke profile
-(`agents/workstreams/inference-speed/reports/raw/smoke_cpu.json`, VRPTW-100, CPU, 60
-iterations) records time, not memory, so none of these figures is measured yet.
+attention matters only when the history is near its cap. The only measurements so far are in
+[`docs/setup/local-mac.md`](../setup/local-mac.md), section 5: whole-process peak RSS of
+about 2.4 GB on CPU for VRPTW N=100 over 200 iterations, rising with the iteration count,
+with the jump model taking 7 to 15 % of solve time. They are not broken down per tensor,
+so the figures above remain estimates.
 
 So COAgents has three quadratic axes, and the literature below is organised by them:
 
