@@ -281,9 +281,10 @@ def cmd_trace(args) :
     HHmod.model_inference = traced("moves", HHmod.model_inference)
     # The jump step prepares heat-map inference once per call; `seconds` of a jump
     # record covers that preparation, not the heat-maps computed from it afterwards.
-    prepare = HHmod.E2E_heatmap_function
+    JUMPmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "E2E_heatmap_function") else HHmod
+    prepare = JUMPmod.E2E_heatmap_function
     jump_traced = traced("jump", lambda samples, **k : prepare(samples[0], **k))
-    HHmod.E2E_heatmap_function = lambda sample, **k : jump_traced([sample,], **k)
+    JUMPmod.E2E_heatmap_function = lambda sample, **k : jump_traced([sample,], **k)
 
     data_dir = path.join(REPO, args.data_dir) if not path.isabs(args.data_dir) else args.data_dir
     inst = InstanceReader(path.join(data_dir, f"{args.instance}.txt"))

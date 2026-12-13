@@ -28,6 +28,9 @@ import HyperHeuristic as HHmod
 import historyHH as HISTmod
 # Moves and embeddings go through the problem adapter on newer checkouts
 MOVESmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "applyHeuristics") else HHmod
+# The jump lives in the problem module on newer checkouts
+JUMPmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "E2E_heatmap_function") else HHmod
+JumpCls = getattr(JUMPmod, "VRPHeatmapModule", HHmod.HyperHeuristic)
 import inferance as INF
 from datastructures import Sample
 from InstanceReader import InstanceReader
@@ -122,13 +125,13 @@ def timed_heatmap_function(orig):
 def install_timers():
     H = HHmod.HyperHeuristic
     HHmod.model_inference = model_inference
-    HHmod.E2E_model_inference = E2E_model_inference
-    HHmod.E2E_heatmap_function = timed_heatmap_function(HHmod.E2E_heatmap_function)
+    JUMPmod.E2E_model_inference = E2E_model_inference
+    JUMPmod.E2E_heatmap_function = timed_heatmap_function(JUMPmod.E2E_heatmap_function)
     # top-level stages
     H.intialPhase = timed("stage.warmstart_ALNS", H.intialPhase)
     H.predictMove = timed("stage.predictMove(total)", H.predictMove)
-    H.predictJump = timed("stage.predictJump(total)", H.predictJump)
-    H.predictBeam = timed("stage.predictBeam(total)", H.predictBeam)
+    JumpCls.predictJump = timed("stage.predictJump(total)", JumpCls.predictJump)
+    JumpCls.predictBeam = timed("stage.predictBeam(total)", JumpCls.predictBeam)
     # pieces
     orig_apply = MOVESmod.applyHeuristics
     def apply(idx, sol):
@@ -146,7 +149,7 @@ def install_timers():
     HH.sample = timed("psg.history.sample", HH.sample)
     HH.psg3to2 = staticmethod(timed("psg.psg3to2", HH.psg3to2))
     HH.get_solution = timed("psg.get_solution", HH.get_solution)
-    HHmod.construct_routes_from_predictions = timed("jump.greedy_decode", HHmod.construct_routes_from_predictions)
+    JUMPmod.construct_routes_from_predictions = timed("jump.greedy_decode", JUMPmod.construct_routes_from_predictions)
     B = HHmod.constrainedBeamHH
     B.constrained_partial_beam_search_vrp = timed("jump.beam_search", B.constrained_partial_beam_search_vrp)
 

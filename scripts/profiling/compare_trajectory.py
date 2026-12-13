@@ -40,8 +40,9 @@ def cmd_record(args) :
     th.set_num_threads(args.threads)
     random.seed(args.seed) ; np.random.seed(args.seed) ; th.manual_seed(args.seed)
     if args.chunk > 0 :
-        assert hasattr(HHmod, "heatmap_chunk_size"), "this checkout has no chunked Hellinger selection"
-        HHmod.heatmap_chunk_size = lambda *a, **k : args.chunk
+        JUMPmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "E2E_heatmap_function") else HHmod
+        assert hasattr(JUMPmod, "heatmap_chunk_size"), "this checkout has no chunked Hellinger selection"
+        JUMPmod.heatmap_chunk_size = lambda *a, **k : args.chunk
 
     gpu_id = -1 if args.device == "cpu" else 0
     model    = deploy_model(build_load_model(path_checkpoint=f"/{args.problem_type}/checkpoints/"), device_id=gpu_id)
