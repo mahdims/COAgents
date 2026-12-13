@@ -42,6 +42,11 @@ class HyperHeuristic(Algorithm):
         self.instance = instance
         # Everything the search needs from the problem goes through the adapter (problems/base.py)
         self.adapter = adapter if adapter is not None else VRPAdapter(instance, problem_type)
+        # The networks must have been built for this problem's sizes (model/inferance.py build_load_*)
+        for net in (model, modelE2E) :
+            for (attr, size) in (("ui_dim", self.adapter.ui_dim), ("up_dim", self.adapter.up_dim), ("vi_dim", self.adapter.vi_dim),
+                                 ("vp_dim", self.adapter.vp_dim), ("nedge_type", self.adapter.n_moves)) :
+                assert getattr(net, attr, size) == size , f"{type(net).__name__}.{attr} = {getattr(net, attr)} does not match the problem adapter ({size})"
         self.set_output = True
         self.timeLimit = 90.0
         self.iterLimit = int(self.timeLimit)

@@ -53,6 +53,12 @@ def check(problem_type) :
         adapter.set_rng(a, random.Random(1)) ; adapter.set_rng(b, random.Random(1))
         adapter.apply_move(move, a) ; applyHeuristics(move, b)
         assert np.array_equal(adapter.embed(a).t, embed_sample(b, problem_type=problem_type).t), f"move {move} differs"
+    # The networks build and load their checkpoints with the adapter's sizes
+    from inferance import build_load_model, build_load_E2E_model
+    for (build, folder) in ((build_load_model, "checkpoints"), (build_load_E2E_model, "checkpointsE2E")) :
+        net = build(f"/{problem_type}/{folder}/", sizes=adapter)
+        assert (net.ui_dim, net.up_dim, net.vi_dim, net.vp_dim, net.nedge_type) == \
+               (adapter.ui_dim, adapter.up_dim, adapter.vi_dim, adapter.vp_dim, adapter.n_moves)
     print(f"{problem_type}: ok")
 
 
