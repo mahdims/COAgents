@@ -4,7 +4,8 @@ Each arm is a set of HyperHeuristic attributes (`name:attr=value,attr=value`).
 Every instance is solved once per arm with the same seed, iteration limit and
 no early stop, in parallel worker processes (one torch thread each). One JSON
 line per solve is appended to --out, so an interrupted test can be resumed:
-solves already in the file are skipped. `summary` prints per-arm mean gap,
+solves already in the file are skipped (the settings are stored in
+<out>.config.json and a resume with other settings is refused). `summary` prints per-arm mean gap,
 wall time and peak memory, and the paired gap difference to the first arm with
 a 95% confidence interval.
 
@@ -30,6 +31,9 @@ def parse_arm(text) :
     attrs = {}
     for item in filter(None, rest.split(",")) :
         (k, _, v) = item.partition("=")
+        if v in ("True", "False", "None") :
+            attrs[k] = {"True" : True, "False" : False, "None" : None}[v]
+            continue
         for cast in (int, float) :
             try :
                 v = cast(v) ; break
@@ -68,19 +72,34 @@ def solve(job) :
     alg.solve(verbose=False)
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     cost = alg.best.getTotalCost()
-    return {"arm": arm, "instance": instance, "seed": a["seed"], "iters": alg.iter, "cost": cost, "bks": bks,
+    return {"arm": arm, "attrs": attrs, "instance": instance, "seed": a["seed"], "iters": alg.iter, "cost": cost, "bks": bks,
             "gap": (cost - bks) / bks, "wall_s": round(time.perf_counter() - t0, 2),
             "peak_rss_mb": round(rss / 2**20 if sys.platform == "darwin" else rss / 2**10, 1)}
 
 
 def cmd_run(args) :
     arms = [parse_arm(x) for x in args.arms]
+    base = {"seed": args.seed, "iters": args.iters, "time_limit": args.time_limit,
+            "data_dir": args.data_dir, "problem_type": args.problem_type}
+    # The settings are kept next to the results; a resume must use the same ones
+    config = {"run": base, "arms": [[name, attrs] for (name, attrs) in arms]}
+    config_path = args.out + ".config.json"
+    if path.exists(config_path) :
+        with open(config_path) as f :
+            old = json.load(f)
+        assert old["run"] == base, f"{args.out} was run with {old['run']}, not {base}"
+        old_arms = {name : attrs for (name, attrs) in old["arms"]}
+        for (name, attrs) in arms :
+            assert old_arms.get(name, attrs) == attrs, f"arm {name} was run with {old_arms[name]}, not {attrs}"
+        config["arms"] = old["arms"] + [[n, a] for (n, a) in config["arms"] if n not in old_arms]
+    elif path.exists(args.out) :
+        raise SystemExit(f"{args.out} exists without {config_path}; use a new --out")
+    with open(config_path, "w") as f :
+        json.dump(config, f, indent=1)
     done = set()
     if path.exists(args.out) :
         with open(args.out) as f :
             done = {(r["arm"], r["instance"]) for r in map(json.loads, f)}
-    base = {"seed": args.seed, "iters": args.iters, "time_limit": args.time_limit,
-            "data_dir": args.data_dir, "problem_type": args.problem_type}
     # Interleave arms so a partial run stays balanced
     jobs = [(name, attrs, f"instance_{i}", base) for i in range(args.first, args.first + args.count)
             for (name, attrs) in arms if (name, f"instance_{i}") not in done]
@@ -96,9 +115,16 @@ def cmd_run(args) :
 def cmd_summary(args) :
     with open(args.file) as f :
         recs = [json.loads(x) for x in f]
-    arms = list(dict.fromkeys(r["arm"] for r in recs))
+    config_path = args.file + ".config.json"
+    if path.exists(config_path) :
+        with open(config_path) as f :
+            arms = [name for (name, _) in json.load(f)["arms"]]
+    else :
+        arms = list(dict.fromkeys(r["arm"] for r in recs))
     by = {(r["arm"], r["instance"]) : r for r in recs}
-    ref = arms[0]
+    ref = args.ref or arms[0]
+    assert ref in arms, f"no arm {ref}"
+    arms = [ref] + [a for a in arms if a != ref]
     print(f"{'arm':>14} {'n':>4} {'mean gap %':>10} {'wall s':>8} {'peak MB':>8}   paired diff vs {ref} (pp, 95% CI)")
     for arm in arms :
         common = sorted(i for (a, i) in by if a == arm and (ref, i) in by)
@@ -131,6 +157,7 @@ def main() :
     q.add_argument("--out", required=True)
     q = sub.add_parser("summary")
     q.add_argument("file")
+    q.add_argument("--ref", help="reference arm (default: the first arm of the run)")
     args = p.parse_args()
     {"run": cmd_run, "summary": cmd_summary}[args.cmd](args)
 
