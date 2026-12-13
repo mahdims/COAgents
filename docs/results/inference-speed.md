@@ -64,6 +64,36 @@ The Python heuristics are not the bottleneck on CPU. On the H100 they are, toget
   PR #12 reached main. The jump cache variant has since been removed from the A/B script,
   because that path already removes most of the jump cost.
 
+## Move network on the active basin only: 1000-instance test (Fir H100 slices)
+
+Setup: all 1000 VRPTW-100 instances (MVMoE_data), 2 seeds each, stock vs active, 1000 iterations,
+no early stop, cuda on H100 1g.10gb slices with 4 cores (Slurm array 10430773, 4000 solves).
+Code: branch inference-speed/active-basin-ab at 5d4a20b5 with the PR #12 head (b0d0b93c) merged,
+i.e. main's search code before PR #16. Plan reviewed by an advisor before running: non-inferiority
+with a 0.15 pp margin, per-instance mean over seeds. Analysis: `scripts/profiling/ab_analyze.py`.
+
+| | stock | active only |
+|---|---|---|
+| Mean gap to best known | 3.704% | 3.654% |
+| Wall per solve | 31.8 s | 18.5 s (1.72x) |
+| Move network per solve | 17.8 s | 5.0 s (3.6x) |
+| Heuristics per solve | 3.6 s | 3.6 s |
+
+- Difference active - stock: -0.049 pp (se 0.032), two-sided 95% CI [-0.112, +0.013] pp.
+  One-sided 95% upper bound +0.003 pp (t and bootstrap): non-inferior at the 0.15 pp margin.
+  Same result with the 16 pilot instances (100-115) left out: -0.052 pp, upper bound +0.001 pp.
+- The difference behaves like a new trajectory draw. The spread of active - stock (sd 1.45 pp) equals
+  the spread between two stock seeds (1.46 pp). Active is worse by more than 1 pp on 12.9% of
+  instances and better by more than 1 pp on 16.4%.
+- From the best-cost trajectories: after 100, 250 and 500 stored solutions the differences are
+  +0.012, -0.002 and -0.028 pp (se about 0.035). At equal wall time (stock stopped at active's time)
+  active is 0.53 pp better (se 0.034).
+- cuda runs are not repeatable with the same seed. Re-running stock with the same seed on 20
+  instances (job 10430774) gave the same final cost on 3 of 20, with a gap difference sd of 1.32 pp.
+  MPS behaves the same way. Pairing runs by seed therefore controls nothing on GPU; the instance is
+  the unit of analysis.
+- Jump timings are missing from this run: its A/B script still hooked the old jump function.
+
 ## Findings that constrain what is exact
 
 1. `simple_normalized_aggregation` (`model/layerMaskedBlockTransformer.py`) pools rows with
@@ -112,5 +142,7 @@ porting heuristics to C++/Numba (they are 1% of time), beam search tuning.
 
 ## Open
 
-- A/B of item 5 on several hundred instances.
+- Active-basin input: tested on 1000 instances (section above): non-inferior, 1.7x per solve on GPU.
+  It is not output-identical with the released weights (pooling index), so adopting it changes the
+  method's outputs; that is Mahdi's decision.
 - Whether the zeroed jump attention and the Hellinger inversion are intended.
