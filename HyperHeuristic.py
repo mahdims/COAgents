@@ -1,6 +1,5 @@
 import random
 import typing
-import networkx as nx
 from os import path
 import torch as th
 import math
@@ -20,14 +19,16 @@ from VRPSolution import Solution
 from datastructures import Sample, PARAM_NEDGES_TYPE, PARAM_UI_DIM, PARAM_VI_DIM, PARAM_VP_DIM, PARAM_UP_DIM, VRP_MAX_DUMMY_DEPOTS
 from layerGraphEmbedding import get_rw_landing_probs
 from inferance import model_inference, build_load_model, build_load_E2E_model, deploy_model, E2E_model_inference, E2E_heatmap_function, heatmap_chunk_size, get_instance_settings, construct_routes_from_predictions,  beam_search_vrp
-from historyHH import HistoryHH, embed_sample, applyHeuristics
+from historyHH import HistoryHH
 from beamHH import list_routes, constrainedBeamHH
 from distoryHH import destroy_edges, adj_matrix_to_routes, complete_solution,  route_to_adj_matrix, build_combined_score, ruin_repair
+from problems.vrp import VRPAdapter
 
 BASEDIR = path.dirname(path.dirname(path.abspath(__file__)))
 
 class HyperHeuristic(Algorithm):
-    def __init__(self, instance : ParameterReader, model : th.nn.Module, modelE2E : th.nn.Module, problem_type : str, device_id : int = 0, verbose : bool = True) -> None :
+    def __init__(self, instance : ParameterReader, model : th.nn.Module, modelE2E : th.nn.Module, problem_type : str, device_id : int = 0, verbose : bool = True,
+                 adapter = None) -> None :
         if verbose :
             print('''
         HyperHeuristic Version 1.0.1
@@ -39,12 +40,14 @@ class HyperHeuristic(Algorithm):
         ''')
 
         self.instance = instance
+        # Everything the search needs from the problem goes through the adapter (problems/base.py)
+        self.adapter = adapter if adapter is not None else VRPAdapter(instance, problem_type)
         self.set_output = True
         self.timeLimit = 90.0
         self.iterLimit = int(self.timeLimit)
         self.nRemoval = 0
         self.nInsertion = 0
-        self.best = Solution(instance)
+        self.best = self.adapter.new_solution()
         self.initiated = 0
         self.status = False
         self.bestValue = float('inf')
@@ -54,7 +57,6 @@ class HyperHeuristic(Algorithm):
         self.rand = random.Random()
         self.removal = {}
         self.insertion = {}
-        self.hashValues = [] # this is for solution uniquness check
         self.r = 0.1
         self.BKS = -1
         self.seed = 323435
@@ -80,8 +82,6 @@ class HyperHeuristic(Algorithm):
         self.model     = model
         self.E2E_model = modelE2E
         self.problem_type = problem_type
-        self.searchGraph = nx.DiGraph()
-        self.searchGraphEmbeddings =  None
         self.nodeMoveFrequency = {}
         self.best_local = None
         self.history = HistoryHH(verbose=verbose)
@@ -137,67 +137,6 @@ class HyperHeuristic(Algorithm):
         
         return not (self.time < self.timeLimit and self.iter < self.iterLimit and self.gap(self.BKS, self.bestValue) > 0.001)
     
-    
-    def drawSearchGraph(self, save=True):
-        # Output a png file that draw the updated search graph at each iteration. 
-        fig = plt.figure()
-        # pos = graphviz_layout(self.searchGraph, prog="dot")
-        # nx.draw(self.searchGraph,pos, ax=fig.add_subplot())
-        pos = nx.kamada_kawai_layout(self.searchGraph)
-        # pos = nx.spectral_layout(self.searchGraph)
-        nx.draw(self.searchGraph, pos, with_labels=True, node_color='lightgreen', edge_color='gray', node_size=500, font_size=10)
-
-        if save: 
-            # Save plot to file
-            matplotlib.use("Agg") 
-            fig.savefig("searchGraph.png")
-        else:
-            # Display interactive viewer
-            plt.show()
-    
-    def initialSG(self, current: Solution):
-        self.searchGraph = nx.DiGraph()
-        current.Id = "0" 
-        self.searchGraph.add_node("0", sol= current.routesToString(), gap=0)
-    
-    def updateSG(self, current: Solution, heuristicInx: int, tmp: Solution):
-        
-        Id = f"{len(self.searchGraph.nodes())}"
-        tmp.Id = Id
-        self.searchGraph.add_node(tmp.Id, sol= tmp.routesToString(), gap=0)
-        if current is not None:
-            self.searchGraph.add_edge(current.Id, tmp.Id, heuristic=heuristicInx)
-       # if self.searchGraph.number_of_nodes() > self.maxPSGnodes:              # commeted for now until the max_solution is add to history
-       #     self.pruneSearchGraph(self.maxPSGnodes)
-        # self.drawSearchGraph()
-        
-        
-    def sampleSG(self):
-        pass
-    
-    
-    def pruneSearchGraph(self, maxNode):
-        n2remove =  max(self.searchGraph.number_of_nodes() - maxNode, 0)
-        removedN = 0
-        sortedNodes = sorted(self.searchGraph.nodes(), key= lambda x : int(x))
-        for i in  sortedNodes:
-            if (removedN >= n2remove):
-                break
-            self.searchGraph.remove_node(i)
-            removedN += 1
-        
-        if removedN > 0:
-            # Create a mapping function
-            mapping = {node: str(int(node) - n2remove) for node in self.searchGraph.nodes()}
-            # Relabel the nodes
-            self.searchGraph = nx.relabel_nodes(self.searchGraph, mapping)
-        
-
-    def prepareSample(self):
-        return [self.searchGraphEmbeddings, ]
-    
-    def preparePerturbSample(self):
-        return [self.searchGraphEmbeddings, ]
     
     def decodeBasedOnEdgePrediction(self, predictions):
         '''
@@ -478,37 +417,13 @@ class HyperHeuristic(Algorithm):
         return sol
 
     
-    def intialPhase(self, current, retries : int = 3):
-        self.initialSG(current)
-        self.history.update(-1, PARAM_NEDGES_TYPE, embed_sample(current, problem_type=self.problem_type))
-
-        # OYa do several starts and select the best to avoid stuck at bad starting pose
-        best_algorithm = None ; best_value = None # For some reason algorithm.best is preserved (OYa)
-        for startid in range(retries) :
-            algorithm = ALNSLocal(self.instance)
-            algorithm.setSeed(self.seed ^ ((startid * 982451653) % 2**32))
-            algorithm.setIterLimit(self.phase1Iter)
-            algorithm.setInitalSol(current)
-            algorithm.setOutput(False)
-            algorithm.solve()
-            if best_algorithm is None or best_value > algorithm.best.getTotalCost() :
-                best_value = algorithm.best.getTotalCost()
-                best_algorithm = algorithm
-            del algorithm
-
-        self.hashValues = best_algorithm.hashValues
-        current.copySolution(best_algorithm.best)
-        self.best = best_algorithm.best
-        
-        nId = 0
-        for _,_, h, sol in best_algorithm.history:
-            nId += 1
-            heuristicIndex = h[2]
-            self.searchGraph.add_node(f"{nId}", sol= list(sol.values())[0].routesToString(), gap=0)
-            self.searchGraph.add_edge(f"{nId - 1}", f"{nId}", heuristic=heuristicIndex)
-            tmp_sol = list(sol.values())[0]
-            self.history.update(nId - 1, heuristicIndex, embed_sample(tmp_sol, problem_type=self.problem_type))
-            del tmp_sol
+    def intialPhase(self, current):
+        # The starting solution is the root of the first basin
+        self.history.update(-1, self.adapter.n_moves, self.adapter.embed(current))
+        # Short warm-up search; its trajectory becomes a chain in the first basin
+        (self.best, chain) = self.adapter.warm_start(current, self.seed, self.phase1Iter)
+        for (nId, (heuristicIndex, tmp_sol)) in enumerate(chain, start=1) :
+            self.history.update(nId - 1, heuristicIndex, self.adapter.embed(tmp_sol))
     
 
     def accept(self, current, tmp):
@@ -528,11 +443,12 @@ class HyperHeuristic(Algorithm):
         for layer in getattr(self.E2E_model, 'transs', []) :
             layer.basin_mean_shortcut = bool(self.jumpBasinMean)
         self.history._init_constants(NUMBER_NODES=self.instance.nNodes, NUMBER_VEHICLES=self.instance.nVehicles,
-                                     MAX_SAMPLES=self.maxPSGsamples, MAX_SOLUTIONS=self.maxPSGsolutions)
+                                     MAX_SAMPLES=self.maxPSGsamples, MAX_SOLUTIONS=self.maxPSGsolutions,
+                                     adapter=self.adapter)
 
         # Print info
         self.setSeed(self.seed)
-        self.best.setRandom(self.rand)
+        self.adapter.set_rng(self.best, self.rand)
         if verbose :
             self.print(self.instance.info() + "\n\n")
             self.print(self.addLine() + "\n")
@@ -541,11 +457,11 @@ class HyperHeuristic(Algorithm):
 
 
         if self.initiated ==0: # Initial solution
-            self.best.savingsMethod()
+            self.adapter.initial_solution(self.best)
         
-        current = Solution(self.instance)
-        current.copySolution(self.best)
-        local_best = current.getTotalCost()
+        current = self.adapter.new_solution()
+        self.adapter.copy_into(current, self.best)
+        local_best = self.adapter.cost(current)
         self.bestValue = local_best
 
         # This is deactivated for now
@@ -576,12 +492,12 @@ class HyperHeuristic(Algorithm):
             # Heat-map agents
             if no_update >= 12 or self.history[-1].n == self.history.MAX_SOLUTIONS : # Apply heat-map
                 if self.iter > 127 and (sol := self.predictBeam(self.bestRoute)) != None : # Try constrained beam
-                    if verbose: print("Constrained beam search at iteration : ", self.iter, "new cost :", sol.getTotalCost())
+                    if verbose: print("Constrained beam search at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
                 else               : # Try jump
                     sol = self.predictJump(type='simple' if no_jumps < 2 else 'Hellinger')
-                    if verbose: print("jump at iteration : ", self.iter, "new cost :", sol.getTotalCost())
+                    if verbose: print("jump at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
                 # Store new item in the history
-                self.history.update(-1, PARAM_NEDGES_TYPE, embed_sample(sol, problem_type=self.problem_type))
+                self.history.update(-1, self.adapter.n_moves, self.adapter.embed(sol))
                 local_minimums.append(self.history.get_cost(len(self.history) - 1)[0])
                 if local_minimums[-1] < self.bestValue :
                     self.bestValue = local_minimums[-1] ; self.bestRoute = self.history.get_route(len(self.history) - 1, 0) # ToDo: save best solution in the history
@@ -597,13 +513,12 @@ class HyperHeuristic(Algorithm):
                     continue
 
                 # Apply the move (heuristic on the selected sol)
-                sol = Solution(self.instance)
-                sol.setRandom(self.rand)
+                sol = self.adapter.new_solution(self.rand)
                 sol = self.history.get_solution(len(self.history) - 1, predictedNode - local_area, sol)
-                applyHeuristics(predictedMove, sol)
+                self.adapter.apply_move(predictedMove, sol)
 
                 # Save the new result in the history
-                self.history.update(predictedNode - local_area, predictedMove, embed_sample(sol, problem_type=self.problem_type))
+                self.history.update(predictedNode - local_area, predictedMove, self.adapter.embed(sol))
 
                 # Get the cost and classify it
                 costs = self.history.get_cost(len(self.history) - 1)
@@ -625,16 +540,13 @@ class HyperHeuristic(Algorithm):
                     self.print(self.toTable(f"{self.time:.2f}", 12) + "|" +
                                self.toTable(str(self.iter), 10) + "|" +
                                self.toTable(f"{self.bestValue:.2f}", 18) + "|" +
-                               self.toTable(f"{sol.Id} | {self.history.get_cost(len(self.history) - 1)[predictedNode - local_area]:.2f}", 18) + "|" +
+                               self.toTable(f"{predictedNode - local_area} | {self.history.get_cost(len(self.history) - 1)[predictedNode - local_area]:.2f}", 18) + "|" +
                                self.toTable(f"{self.history.get_cost(len(self.history) - 1)[-1]:.2f}", 18) + "|" +
                                self.toTable(str(predictedMove), 5) + "|" +
                                self.toTable(whatHappend, 20))
 
-        self.best = Solution(self.instance)
-        self.best.setRandom(self.rand)
-        self.best.routes = list_routes(self.bestRoute) # ToDo: save best solution in the history
-        self.best.updateSolution()
-        self.status = self.best.isFeasible()
+        self.best = self.adapter.decode(self.bestRoute, self.adapter.new_solution(self.rand))
+        self.status = self.adapter.is_feasible(self.best)
         if verbose :
             self.print("-" * 96 + "\n\n")
 

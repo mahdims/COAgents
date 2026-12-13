@@ -219,12 +219,21 @@ class HistoryHH(list):
 
     # Set instances params
     def _init_constants(self, NUMBER_NODES : int = 101, NUMBER_VEHICLES : int = 25,
-                              MAX_SAMPLES : int = 32, MAX_SOLUTIONS : int = 2147483647) -> None :
+                              MAX_SAMPLES : int = 32, MAX_SOLUTIONS : int = 2147483647,
+                              adapter = None) -> None :
         assert MAX_SAMPLES > 1 , "To perform the search amount of memorized samples should be > 1"
         self.NUMBER_NODES = NUMBER_NODES
         self.NUMBER_VEHICLES = NUMBER_VEHICLES
         self.MAX_SAMPLES = MAX_SAMPLES
         self.MAX_SOLUTIONS = MAX_SOLUTIONS
+        # Sizes come from the problem adapter when there is one (problems/base.py)
+        self.adapter = adapter
+        if adapter is not None :
+            (self.N_MOVES, self.UI_DIM, self.UP_DIM, self.VI_DIM, self.VP_DIM, self.CODE_LENGTH) = \
+                (adapter.n_moves, adapter.ui_dim, adapter.up_dim, adapter.vi_dim, adapter.vp_dim, adapter.code_length)
+        else :
+            (self.N_MOVES, self.UI_DIM, self.UP_DIM, self.VI_DIM, self.VP_DIM, self.CODE_LENGTH) = \
+                (PARAM_NEDGES_TYPE, PARAM_UI_DIM, PARAM_UP_DIM, PARAM_VI_DIM, PARAM_VP_DIM, NUMBER_NODES - 1 + 2 * NUMBER_VEHICLES)
 
 
     # The Init-method
@@ -262,11 +271,11 @@ class HistoryHH(list):
     # Note the indexing here is reverse
     def update(self, vertex : int, heuristic : int, sample : Sample) -> bool :
         assert sample.n.shape[0] == 1 and sample.n[0] == 1 and sample.m.shape[0] == 1 and sample.m[0] == 0 , "Sample is a subgraph, not a stand alone solution."
-        assert sample.u_dim == PARAM_UI_DIM + PARAM_UP_DIM , "Unknown u-embedding of the memorizing sample."
-        assert sample.v_dim == PARAM_VI_DIM + PARAM_VP_DIM , "Unknown V-embedding of the memorizing sample."
+        assert sample.u_dim == self.UI_DIM + self.UP_DIM , "Unknown u-embedding of the memorizing sample."
+        assert sample.v_dim == self.VI_DIM + self.VP_DIM , "Unknown V-embedding of the memorizing sample."
         assert len(self) == 0 or self[0].l == sample.l , "Inner dimensionality of the problem doesn't match."
-        assert type(sample.t) == np.ndarray and len(sample.t.shape) == 1 and sample.t.size == self.NUMBER_NODES - 1 + 2 * self.NUMBER_VEHICLES , "Inconsistent input solution!"
-        if heuristic == PARAM_NEDGES_TYPE : # The heuristic is a jump
+        assert type(sample.t) == np.ndarray and len(sample.t.shape) == 1 and sample.t.size == self.CODE_LENGTH , "Inconsistent input solution!"
+        if heuristic == self.N_MOVES : # The heuristic is a jump
             if len(self) : # Purge the local search graph if there is any
                 self[-1] = purge_sample(self[-1])
             if len(self) > self.MAX_SAMPLES :
@@ -299,7 +308,7 @@ class HistoryHH(list):
             self[target_sample].u[self[target_sample].e[-1, 0], 6] += (self[target_sample].u[-1, 0] - self[target_sample].u[self[target_sample].e[-1, 0], 0])** 2  # The square of sum of neighboring solutions cost
             self[target_sample].u[self[target_sample].e[-1, 0], 7] += 1.                                 # The amount of neighboring solutions (plus self-edge)
 
-            self[target_sample].u[:, PARAM_UI_DIM:] = get_rw_landing_probs(PARAM_UP_DIM, self[target_sample].e[:, : 2], num_nodes=self[target_sample].n[0])
+            self[target_sample].u[:, self.UI_DIM:] = get_rw_landing_probs(self.UP_DIM, self[target_sample].e[:, : 2], num_nodes=self[target_sample].n[0])
             self[target_sample].v = np.concatenate((self[target_sample].v, sample.v), axis=0)
 
         return True
@@ -312,7 +321,7 @@ class HistoryHH(list):
 
         n = np.concatenate([ s.n for s in self[-n_samples:] ], axis=0)
         m = np.concatenate([ s.m for s in self[-n_samples:] ], axis=0)
-        s = PARAM_NEDGES_TYPE
+        s = self.N_MOVES
         l = np.array([self[0].l])
         u = np.concatenate([ s.u for s in self[-n_samples:] ], axis=0)
         v = np.concatenate([ s.v for s in self[-n_samples:] ], axis=0)
@@ -324,10 +333,10 @@ class HistoryHH(list):
         sample = Sample(
             n=n,  # Total number of nodes in the sample (2 nodes per edge)
             m=m,  # Number of selected edges
-            s=PARAM_NEDGES_TYPE,
+            s=self.N_MOVES,
             l=l,
-            u_dim=PARAM_UI_DIM + PARAM_UP_DIM,
-            v_dim=PARAM_VI_DIM + PARAM_VP_DIM,
+            u_dim=self.UI_DIM + self.UP_DIM,
+            v_dim=self.VI_DIM + self.VP_DIM,
             u=u,
             v=v,
             e=e,
@@ -352,7 +361,9 @@ class HistoryHH(list):
 
     # Inflate node
     def get_solution(self, subgraph_id : int, item_id : int, sol : Solution) -> Solution :
-        # Create a solution copy for the transformation
+        # Rebuild a stored solution in place
+        if self.adapter is not None :
+            return self.adapter.decode(self.get_route(subgraph_id, item_id), sol, item_id=item_id)
         sol.routes = list_routes(self.get_route(subgraph_id, item_id))
         sol.updateSolution()
         sol.Id = f"{item_id}"

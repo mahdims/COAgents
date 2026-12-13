@@ -62,6 +62,8 @@ def main() :
     import torch as th
     import HyperHeuristic as HHmod
     from HyperHeuristic import HyperHeuristic
+    # Moves are applied through the problem adapter on newer checkouts
+    MOVESmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "applyHeuristics") else HHmod
     from InstanceReader import InstanceReader
     from inferance import build_load_model, build_load_E2E_model, deploy_model, resolve_device
 
@@ -113,7 +115,7 @@ def main() :
             return r
         return (n_solutions, timed_heatmaps)
     HHmod.E2E_heatmap_function = timed_heatmap_function
-    HHmod.applyHeuristics     = timed("local_search_heuristics", HHmod.applyHeuristics)
+    MOVESmod.applyHeuristics  = timed("local_search_heuristics", MOVESmod.applyHeuristics)
     HyperHeuristic.predictMove = timed("predictMove_total", HyperHeuristic.predictMove)
     HyperHeuristic.predictJump = timed("predictJump_total", HyperHeuristic.predictJump)
     HyperHeuristic.predictBeam = timed("predictBeam_total", HyperHeuristic.predictBeam)

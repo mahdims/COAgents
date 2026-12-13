@@ -404,8 +404,8 @@ bounds.
 
 ## 9. Decisions
 
-Mahdi decided all four on 2026-12-13
-(`agents/decisions/2026-12-13_jssp-design.md`):
+Mahdi decided all four on 2026-12-13 (recorded in the project's decision log,
+outside this repository):
 
 - D1: JSSP first, FJSP later.
 - D2: Level 0 (frozen jump) for now. The autoresearch loop should revisit this
