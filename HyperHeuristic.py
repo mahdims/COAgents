@@ -65,6 +65,14 @@ class HyperHeuristic(Algorithm):
         self.temperature = 2
         self.maxPSGsamples = 32 # This is the maximal number of samples in history
         self.maxPSGsolutions = 96 # This is the maximal number of nodes in one search graph
+        # Hellinger jump options. 'stock' reproduces the released behaviour, in which the
+        # reference mask is inverted with ~ on uint8 (254/255 instead of 0/1); 'binary' uses
+        # a 0/1 complement. Candidates: 'all' solutions, or each basin's best solution.
+        self.hellingerReference  = 'stock'
+        self.hellingerCandidates = 'all'
+        # Replace the jump network's zero-weight attention by a basin mean (less memory and
+        # time per jump call; changes float rounding, so off by default)
+        self.jumpBasinMean = False
         self.focusePeriod  = 2
         self.alwaysAccept = True
         ## The ML related parameter
@@ -408,14 +416,23 @@ class HyperHeuristic(Algorithm):
             #   - If A_ij == 0, compute the term 1 − sqrt(1 - B_ij)
             # Sum all these terms over all entries (i,j).
             # The generalized Hellinger distance will be the square root of the resulting sum.
+            if self.hellingerReference == 'binary' :
+                complement = (1 - reference_solutions).astype(np.uint8)
+            else :
+                complement = ~reference_solutions
+            if self.hellingerCandidates == 'basin_best' :
+                offsets = np.concatenate(([0], np.cumsum(data.n[:-1])))
+                candidates = [int(offsets[i] + np.argmin(self.history.get_cost(i))) for i in range(len(self.history))]
+            else :
+                candidates = list(range(n_solutions))
             # The heat-maps are scored a few solutions at a time and only the most distant one is kept.
             # The distance formula is the one used for the full set, applied per chunk.
             chunk = heatmap_chunk_size(self.history.NUMBER_NODES, len(self.history))
             best_distance = None ; prediction = None
-            for start in range(0, n_solutions, chunk) :
-                predictions = heatmaps(range(start, min(n_solutions, start + chunk)))
+            for start in range(0, len(candidates), chunk) :
+                predictions = heatmaps(candidates[start : start + chunk])
                 term_ones  = ((1. - np.sqrt(     predictions[:, np.newaxis, :])) * ( reference_solutions[np.newaxis, :, :])).sum(axis=-1)
-                term_zeros = ((1. - np.sqrt(1. - predictions[:, np.newaxis, :])) * (~reference_solutions[np.newaxis, :, :])).sum(axis=-1)
+                term_zeros = ((1. - np.sqrt(1. - predictions[:, np.newaxis, :])) * (complement[np.newaxis, :, :])).sum(axis=-1)
                 hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
                 # Stage 2.4. Form the most diverse solution (first maximum, as np.argmax over all solutions)
                 k = np.argmax(hellinger_distance)
@@ -508,6 +525,8 @@ class HyperHeuristic(Algorithm):
     def solve(self, verbose : bool = True) :
         # Get problem data
         (self.DEMANDS, self.SERVICE_TIMES, self.TIME_WINDOWS, self.DISTANCE_MATRIX, self.VEHICULE_CAPACITY, self.NUMBER_VEHICULES) = get_instance_settings(self.instance)
+        for layer in getattr(self.E2E_model, 'transs', []) :
+            layer.basin_mean_shortcut = bool(self.jumpBasinMean)
         self.history._init_constants(NUMBER_NODES=self.instance.nNodes, NUMBER_VEHICLES=self.instance.nVehicles,
                                      MAX_SAMPLES=self.maxPSGsamples, MAX_SOLUTIONS=self.maxPSGsolutions)
 
