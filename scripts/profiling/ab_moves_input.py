@@ -22,6 +22,9 @@ Usage (repo root):
 Slurm arrays: `--task i --ntasks n` runs every n-th (instance, seed, variant) job,
 `--seeds 2` runs each instance with several seeds, `--device cuda` runs on the GPU.
 Every job gets a fresh process, so variant patches never leak between jobs.
+A variant name ending in `_rep` (e.g. `stock_rep`) runs exactly like its base and is used
+for repeat-run (A/A) determinism checks. Each result carries `traj`, the best cost found
+so far each time it improves, as [solutions stored, seconds since start, best cost].
 """
 import argparse, json, os, sys, time
 import multiprocessing as mp
@@ -50,7 +53,24 @@ def worker(job):
             return th.zeros(n.sum(), z.shape[-1], dtype=z.dtype, device=z.device).index_add(0, idx, z, alpha=1. / float(l))
         L.simple_normalized_aggregation = aggregation
 
+    if variant.endswith("_rep"):
+        variant = variant[:-len("_rep")]
+        rep = True
+    else:
+        rep = False
     P.install_timers()
+    traj, best, t_start = [], [float("inf")], [None]
+    upd = P.HISTmod.HistoryHH.update
+    def update_logged(self, vertex, heuristic, sample):
+        if t_start[0] is None: t_start[0] = time.perf_counter()
+        c = float(sample.u[0, 0])
+        if c < best[0]:
+            best[0] = c
+            traj.append((len(traj_calls), round(time.perf_counter() - t_start[0], 3), c))
+        traj_calls.append(1)
+        return upd(self, vertex, heuristic, sample)
+    traj_calls = []
+    P.HISTmod.HistoryHH.update = update_logged
     if variant.endswith("+jcache"):
         variant_base = variant[:-len("+jcache")]
         full_jump = HHmod.E2E_model_inference
@@ -93,6 +113,8 @@ def worker(job):
         bks = json.load(f)[f"instance_{k}"]["cost"]
     r = P.run_instance(f"instance_{k}", a.data_dir, a.problem_type, model, modelE2E,
                        bks if a.bks_stop else None, a.iters, 1e9, seed)
+    if rep: variant = variant + "_rep"
+    r.update(traj=traj, n_solutions=len(traj_calls))
     r.update(variant=variant, instance=k, seed_id=seed_id, seed=seed, device=a.device, bks=bks, gap_bks=(r["cost"] - bks) / bks,
              t_moves=P.T["nn.moves.forward"], t_jump=P.T["nn.jump.forward"], t_heur=P.T["heur.total"],
              t_beam=P.T["jump.beam_search"])
