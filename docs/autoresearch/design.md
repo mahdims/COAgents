@@ -302,8 +302,14 @@ Three ways of using a frozen model, in increasing order of what has to be traine
 Candidates from the literature review include multi-task routing models with public
 weights (MVMoE and its successors), POMO-family constructive models, heavy-decoder
 and heat-map models for large N, and learned improvement models (DACT, NeuOpt).
-Availability of weights, licences and what each was trained on have not been checked
-and are checked per model when an idea proposes one.
+Availability of weights and what each was trained on have not been checked and are
+checked per model when an idea proposes one. Licences are not a constraint here.
+
+Frozen is the starting point, not a permanent choice. A standing backlog item for the
+loop is to revisit each frozen problem module (first the job shop jump model, then
+routing) once the core is stable: compare frozen, frozen with a trained correction,
+and fine-tuned, under the same proxy budget, and keep whichever the scorecard
+supports.
 
 This also changes the training problem in section 8: with the problem module frozen,
 only the core and small heads train, which is what makes a one to two hour proxy
@@ -793,13 +799,14 @@ The milestone test then measures the integration branch as a whole.
 | Change the scorer | Harness, checker, generator, data, references and thresholds are on protected paths. The harness is always run from a pinned `main` commit, never from the candidate branch. A candidate diff that touches a protected path is rejected automatically, in the harness and in CI. Data and references are covered by a hash manifest checked at every run |
 | Replace the method with something else (for example, hand the whole budget to an off-the-shelf solver) | Dependency and call allow-list (the PyVRP operators already used are allowed; a full solve call is not); at milestones, an ablation in which the learned policies are replaced by random choices must be clearly worse, showing the learned parts still carry the result |
 | Buy routing performance by putting routing knowledge into the core | Layering check in CI: core modules import nothing from the adapter or problem module and contain no routing terms. Portability check (below). Core and problem-specific gains reported separately |
-| A pretrained model that has already seen the test data, or that does all the work | Model source, version, hash, licence and training distribution recorded in the manifest; evaluation on newly generated instances; the frozen model run on its own under the same time budget is a required baseline, and the combined method has to beat it |
+| A pretrained model that has already seen the test data, or that does all the work | Model source, version, hash and training distribution recorded in the manifest; evaluation on newly generated instances; the frozen model run on its own under the same time budget is a required baseline, and the combined method has to beat it |
 | Train on what is later tested (class C) | A training-data manifest (generator, seeds, instance hashes) recorded with every checkpoint; validation and milestone seeds drawn after training; overlap check by instance hash |
 | Describe a result more favourably than the numbers | The decision and the numbers in the ledger come from the harness; the written analysis is beside them, not instead of them |
 
 **Portability check.** A second, deliberately non-routing problem is kept in the
-repository as a minimal adapter: a reader, a cost and feasibility function, a handful
-of simple moves, solution features, and a trivial problem module. The unchanged core
+repository as an adapter: a reader, a cost and feasibility function, a set of moves,
+solution features, and a problem module. This is job shop scheduling, whose adapter
+is being designed separately with a frozen pretrained model for its jump step. The unchanged core
 has to run a short search on it at the sanity tier. At first this is an interface
 test only (the networks are untrained for that problem, so quality means nothing). If
 a second problem is later trained properly, it becomes a set of evaluation strata of
@@ -1077,17 +1084,13 @@ Build order once this design is agreed (each a small pull request):
    core; problem knowledge lives only in the adapter and the problem module; frozen
    pretrained models are allowed as problem modules when declared; full calls to a
    classical solver are not.
-9. **Second problem.** Which non-routing problem should the portability check use,
-   and is there a problem you want to extend to first (which would make it worth
-   training properly)? Proposed for the check: a small scheduling or packing problem,
-   chosen to share nothing with routing. Job shop scheduling is the natural
-   candidate: it was considered for the paper and then left out, it has standard
-   benchmark sets (Taillard) and published learned models that could serve as frozen
-   problem modules, and it is permutation-based without being routing. Nothing for it
-   exists in the repository, so even the minimal adapter is new code, and the core
-   has to be decoupled from its routing constants first.
-10. **Pretrained models.** Any preferred or excluded sources for frozen problem
-    modules (for example, only models with permissive licences and public weights)?
+9. **Second problem (decided).** Job shop scheduling is the second problem, ahead
+   of flexible job shop. The problem-adapter refactor is built first, because both
+   the job shop work and this loop need it. Its jump step uses a frozen pretrained
+   model for now.
+10. **Pretrained weights (decided).** No licence restriction on which pretrained
+    models may be used, and weights may be committed. Source, version and hash are
+    still recorded for provenance.
 11. **Autonomy.** Does a kept and re-run-confirmed change go to `main` through the
    normal review alone, or does each need Mahdi's approval?
 12. **Compute.** A rough ceiling on Fir core-hours and GPU-hours per week for the loop.
