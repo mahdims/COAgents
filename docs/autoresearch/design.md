@@ -55,6 +55,12 @@ longer runs only for candidates that win at the short budget. The proxy has to b
 shown to rank variants the way longer training does before it is trusted. The
 training and data-generation code is not in the repository and has to be added first.
 
+Two properties of the method are treated as invariants that no idea may trade away
+(section 4): the core works on search trajectories and stays independent of the
+problem, so the method can be extended to other combinatorial problems; and the
+problem-specific module should, wherever possible, be an existing pretrained model
+used frozen rather than something trained from scratch here.
+
 Section 10 lists what is still to be decided.
 
 ---
@@ -143,6 +149,14 @@ paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md
     instances at about 19 s each, solved one after another, while the baselines it is
     compared with were run in parallel. Time has to be reported per instance on
     stated resources.
+13. **The split between a problem-independent core and problem-specific parts exists
+    in the networks but not in the search code.** The graph layers, the transformer
+    over the search history, the graph embedding and the selection heads contain no
+    routing concepts. The search loop, the history and feature code, the jump decoding
+    and the beam search do (routes, depots, capacity and time windows appear in
+    `HyperHeuristic.py`, `historyHH.py`, `model/inferance.py`, `beamHH.py`). The
+    selection network also takes per-customer features directly, so its input layout
+    is fixed by the routing encoding.
 
 ---
 
@@ -231,6 +245,70 @@ ideas that need retraining (tier C), and the inference-speed study has measured
 candidates of the first two kinds. These map onto classes A, B and C here and form
 the first backlog; each still gets an idea card and goes through the same steps.
 
+### Two invariants
+
+These hold for every idea, whatever axis it targets. They come from what the method
+is for, not from the benchmark, so an idea that breaks one is rejected at review even
+if it would score well on routing.
+
+**Invariant 1: the core stays problem-independent.** The method makes its decisions
+from the search trajectory (which solutions were visited, by which moves, with what
+outcome), and that is what should let it carry over to other combinatorial problems.
+The code is therefore treated as three layers with a declared interface between them:
+
+| Layer | Contents | May know about |
+|---|---|---|
+| Core | Search-history graph and its bookkeeping; graph layers and history transformer; node and move selection heads; the main loop (when to move, when to jump, which basin to jump from); generic statistics of the search | Solutions as opaque objects with a cost, a fixed-size feature block, and a parent, a move id and an outcome. Nothing else |
+| Problem adapter | Instance reading; feasibility and cost; the move set (each move maps a solution to a solution); solution features; a distance between solutions; turning the problem module's output into a feasible solution | The problem |
+| Problem module | The network that looks inside a solution (today the DACT-based part and its edge heat-map) | The problem |
+
+Rules that follow:
+
+- Each idea card says which layer it changes. A change to the core may not mention
+  routing concepts (routes, depots, capacity, time windows, coordinates) or depend on
+  them through shapes or constants.
+- Routing-specific ideas are allowed, in the adapter or the problem module, and are
+  labelled as such. Their gains are reported separately from core gains, because
+  they do not transfer.
+- At ideation, with similar expected gains, an idea that improves the core is ranked
+  above one that improves a routing-specific part.
+- A core change has to help, or at least not hurt, on both CVRP and VRPTW. They
+  share a lot, so this is a weak test; the stronger one is the portability check in
+  section 7.7.
+
+The search code does not have this separation today (section 2, item 13). Making the
+interface explicit is a class A change (same trajectory) and one of the first build
+tasks, since the lint rule and the portability check depend on it.
+
+**Invariant 2: prefer frozen pretrained models for the problem module.** The
+problem module is the part that has to be redone for each new problem and the part
+that was slowest to train. Wherever an existing pretrained model can do its job, it
+is used frozen, behind one interface:
+
+```
+problem_module(instance, solution) -> per-element embeddings, and/or
+                                      scores over decisions (for routing: an edge heat-map),
+                                      and/or complete candidate solutions
+```
+
+Three ways of using a frozen model, in increasing order of what has to be trained:
+
+| Use | What is trained here | Example |
+|---|---|---|
+| Proposal generator | Nothing | A pretrained constructive or heat-map model supplies jump candidates; the core chooses when to jump and from where |
+| Feature extractor | A small projection into the core's feature block | Frozen encoder embeddings replace or extend the hand-built per-element features |
+| Prior plus correction | A small head conditioned on the search history | The frozen model gives the heat-map; a light trained head adjusts it using what the search has already tried |
+
+Candidates from the literature review include multi-task routing models with public
+weights (MVMoE and its successors), POMO-family constructive models, heavy-decoder
+and heat-map models for large N, and learned improvement models (DACT, NeuOpt).
+Availability of weights, licences and what each was trained on have not been checked
+and are checked per model when an idea proposes one.
+
+This also changes the training problem in section 8: with the problem module frozen,
+only the core and small heads train, which is what makes a one to two hour proxy
+realistic.
+
 ### Step 1. Orient
 
 Read the project profile (baseline numbers, constraints, harness commands), the running
@@ -263,6 +341,8 @@ Each idea is written as an **idea card** (format in section 6) before any code:
 - the mechanism in one sentence, and a prediction with a direction and a rough size on
   a named metric, plus what result would refute it;
 - which other axes might get worse;
+- the layer it changes (core, adapter or problem module), and for a problem module
+  idea, whether an existing pretrained model could be used frozen instead;
 - the smallest version of the idea, the files it touches and the flag that gates it.
 
 Ideas are drawn from several directions on purpose, so that the loop does not spend
@@ -278,8 +358,9 @@ all its time on one axis:
 ### Step 4. Review
 
 A second agent, which did not write the card, checks it against the ledger (has this or
-a near-duplicate been tried, and what happened), against the hard constraints, and for
-whether the prediction is actually testable with the suite. Outcomes: go, revise, or
+a near-duplicate been tried, and what happened), against the hard constraints, for
+the two invariants, and for whether the prediction is actually testable with the
+suite. Outcomes: go, revise, or
 park with a reason. Parked ideas stay in the ledger.
 
 ### Step 5. Theory (optional)
@@ -599,6 +680,7 @@ The **scorecard** puts these on one page per candidate against the baseline:
 | Anytime (time and quality together) | primal integral at the standard budget | time to target; win, tie and loss counts |
 | Complexity | peak memory and time per iteration at the largest N that runs | scaling exponents; largest N solved within a memory cap |
 | Generalisation | mean final gap over the generalisation block | generalisation ratios per stratum; failures |
+| Portability | portability check passes (section 7.7); layer the gain comes from | core gain and problem-specific gain reported separately; share of trained parameters that are problem-specific |
 
 Plots at milestones: gap against time for all methods, and performance profiles.
 
@@ -626,6 +708,8 @@ itself logged.
    interval's bad end stays inside a non-inferiority margin.
 4. *The gain is not confined to one stratum* that the idea was tuned on: the direction
    holds in a majority of strata.
+5. *The invariants hold:* the layering check and the portability check pass, and a
+   core change shows the same direction on both problems.
 
 Because signed gaps can be near zero, quality effects are measured as differences in
 percentage points (pp) of gap per instance, not as per-instance ratios. Proposed
@@ -708,8 +792,20 @@ The milestone test then measures the integration branch as a whole.
 | Make the baseline look worse, or compare with a stale one | Baseline is a tagged commit, run by the harness in the same batch on the same nodes |
 | Change the scorer | Harness, checker, generator, data, references and thresholds are on protected paths. The harness is always run from a pinned `main` commit, never from the candidate branch. A candidate diff that touches a protected path is rejected automatically, in the harness and in CI. Data and references are covered by a hash manifest checked at every run |
 | Replace the method with something else (for example, hand the whole budget to an off-the-shelf solver) | Dependency and call allow-list (the PyVRP operators already used are allowed; a full solve call is not); at milestones, an ablation in which the learned policies are replaced by random choices must be clearly worse, showing the learned parts still carry the result |
+| Buy routing performance by putting routing knowledge into the core | Layering check in CI: core modules import nothing from the adapter or problem module and contain no routing terms. Portability check (below). Core and problem-specific gains reported separately |
+| A pretrained model that has already seen the test data, or that does all the work | Model source, version, hash, licence and training distribution recorded in the manifest; evaluation on newly generated instances; the frozen model run on its own under the same time budget is a required baseline, and the combined method has to beat it |
 | Train on what is later tested (class C) | A training-data manifest (generator, seeds, instance hashes) recorded with every checkpoint; validation and milestone seeds drawn after training; overlap check by instance hash |
 | Describe a result more favourably than the numbers | The decision and the numbers in the ledger come from the harness; the written analysis is beside them, not instead of them |
+
+**Portability check.** A second, deliberately non-routing problem is kept in the
+repository as a minimal adapter: a reader, a cost and feasibility function, a handful
+of simple moves, solution features, and a trivial problem module. The unchanged core
+has to run a short search on it at the sanity tier. At first this is an interface
+test only (the networks are untrained for that problem, so quality means nothing). If
+a second problem is later trained properly, it becomes a set of evaluation strata of
+its own, and "the core change helps on a non-routing problem" becomes measurable.
+The time and memory of any frozen model count inside the budget like everything
+else.
 
 **Independent re-run.** Before a kept change is proposed for `main`, the auditor checks
 out the candidate commit cleanly, has the harness run the validation tier again on
@@ -822,11 +918,12 @@ trained under the same proxy*: same budget, corpus, starting point and training
 seeds. It is never compared with the week-long released checkpoint, which it would
 lose to for reasons that have nothing to do with the idea.
 
-**Two starting points**, chosen by what the idea changes:
+**Three starting points**, chosen by what the idea changes:
 
 | Mode | When | How |
 |---|---|---|
 | Warm start | The change keeps the released weights usable: losses, labels, training data, sampling, regularisation, added inputs or modules that can be initialised so the network computes the same function at the start | Both arms resume from the released checkpoint. The proxy measures how much the change improves a trained model within the budget |
+| Frozen problem module | The problem module is a pretrained model used as is (section 4, invariant 2) | Only the core, or a small head or projection, trains. Fewest trainable parts and the fastest to converge, so the preferred mode when it applies |
 | Reduced scale from scratch | The change breaks weight compatibility: different backbone, attention, embeddings | Both arms train from random initialisation on a smaller setting that converges within the budget (smaller N such as 20 or 50, smaller search graphs, fewer steps). Unchanged modules may be loaded from the checkpoint in both arms |
 
 Warm start is the default because it is closer to the real setting and most ideas fit
@@ -939,13 +1036,16 @@ Build order once this design is agreed (each a small pull request):
 
 1. The run contract: a budget-only solver entry point with no reference cost, writing
    checkpointed routes; adapters for HGS, ALNS and the floor baseline.
-2. The checker and its tests against the bundled `.sol` files.
-3. The harness: working-directory isolation, budget enforcement, metrics, paired
+2. The layer interface (core, problem adapter, problem module) as a
+   trajectory-preserving refactor, with the layering check and a minimal second
+   problem for the portability check.
+3. The checker and its tests against the bundled `.sol` files.
+4. The harness: working-directory isolation, budget enforcement, metrics, paired
    statistics, ledger writer, protected-path check.
-4. The instance generator and the first dev and validation sets, with references.
-5. Calibration: A/A runs at every tier, timing and memory at N = 200, 500 and 1000 on
+5. The instance generator and the first dev and validation sets, with references.
+6. Calibration: A/A runs at every tier, timing and memory at N = 200, 500 and 1000 on
    Fir; then fix instance counts, budgets and thresholds, and update this document.
-6. The project profile and record templates; then the first loop iterations.
+7. The project profile and record templates; then the first loop iterations.
 
 ---
 
@@ -973,12 +1073,19 @@ Build order once this design is agreed (each a small pull request):
 7. **Milestone seed.** Mahdi holds the seed and triggers milestone runs. Is that
    workable, and how often?
 8. **Method boundary.** What must a candidate keep to still count as COAgents?
-   Proposed: the search-history representation and learned node, move and jump
-   decisions stay on the decision path; full calls to an external solver are not
-   allowed.
-9. **Autonomy.** Does a kept and re-run-confirmed change go to `main` through the
+   Proposed: decisions are made from the search history by a problem-independent
+   core; problem knowledge lives only in the adapter and the problem module; frozen
+   pretrained models are allowed as problem modules when declared; full calls to a
+   classical solver are not.
+9. **Second problem.** Which non-routing problem should the portability check use,
+   and is there a problem you want to extend to first (which would make it worth
+   training properly)? Proposed for the check: a small scheduling or packing problem,
+   chosen to share nothing with routing.
+10. **Pretrained models.** Any preferred or excluded sources for frozen problem
+    modules (for example, only models with permissive licences and public weights)?
+11. **Autonomy.** Does a kept and re-run-confirmed change go to `main` through the
    normal review alone, or does each need Mahdi's approval?
-10. **Compute.** A rough ceiling on Fir core-hours and GPU-hours per week for the loop.
+12. **Compute.** A rough ceiling on Fir core-hours and GPU-hours per week for the loop.
 
 ---
 
