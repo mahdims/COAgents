@@ -23,7 +23,9 @@ Version notes:
 
 - **pyvrp must be 0.11.x.** 0.10 has no depot time windows or list `load_penalties`,
   and 0.12+ is untested.
-- **NumPy must be 2.x**, because the code uses `np.bool`.
+- **NumPy must be 2.x**, because the code uses `np.bool` (removed in 1.24, back in 2.0).
+  Long runs (more than 32 basins, roughly 400+ iterations) also need the basin-pruning
+  fix in `historyHH.py` on this branch.
 
 A git worktree can reuse one environment: call `Code/COAgents/.venv/bin/python` from it.
 
@@ -97,7 +99,9 @@ running on the machine, so repeat a run two or three times before trusting a sma
 
 What it shows: the node and move agent forward pass takes about 80 % of solve time; the
 local-search heuristics take only 2 to 4 %. Peak RSS grows with the number of
-iterations, so the search history is worth watching for memory.
+iterations, so the search history is worth watching for memory. Time per iteration grows
+too: a 1000-iteration CPU run on N=50 took 109 s (0.109 s/iter) against 0.024 s/iter over
+the first 200, so profile at the iteration count you care about.
 
 For reference, the stock `RunHH.py` command in section 3 on CPU reached the best-known
 cost of instance_0 (gap 0.00 %) in 13.6 s.
