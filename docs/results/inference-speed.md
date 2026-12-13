@@ -56,8 +56,13 @@ The Python heuristics are not the bottleneck on CPU. On the H100 they are, toget
 
 - Paired gap difference to stock: active only +0.06 pp (se 0.40), fixed index -0.28 pp (se 0.35).
   Neither is distinguishable from zero at n=16; several hundred instances are needed to resolve 0.1-0.2 pp.
-- The jump cache is exact: final costs identical on 16 of 16 instances with and without it.
-- With the pooling index fixed, active-only is exact (identical costs 16 of 16).
+- Jump cache: final costs identical on 16 of 16 instances with and without it. It is not
+  bit-identical in general, since cached heat-maps of old basins depend on the pooling index
+  (see docs/ideas/memory-reduction.md, section 7).
+- With the pooling index fixed, active-only gave identical costs on 16 of 16.
+- All rows of this table were measured at commit 423641ae, before the heat-map row path of
+  PR #12 reached main. The jump cache variant has since been removed from the A/B script,
+  because that path already removes most of the jump cost.
 
 ## Findings that constrain what is exact
 
@@ -86,9 +91,11 @@ Exact with the released weights:
 3. Port the slow in-house operators (shift 10 ms, cross-exchange 14 ms, path relocation 8 ms,
    2-opt* 5 ms per call) to Numba with the same scan order. Estimated another 10-15% on GPU.
    Effort is high; worth it only after items 1 and 2.
-4. Jump network: compute only new or changed basins and cache the rest (measured on CPU
-   41 s -> 6 s, final costs identical); reuse the heat-map when the beam fails. Small on GPU
-   (jump forward is 3%), large on CPU.
+4. Jump network: computing only new or changed basins and caching the rest took the jump net
+   from 41 s to 6 s per instance on CPU, with final costs identical on 16 of 16 (measured at
+   423641ae, before PR #12). Main now has the heat-map row path from PR #12 instead: on CPU,
+   300 iterations of instance_0 spend 1.45 s in the jump net (backbone 0.91 s, rows 0.54 s)
+   out of 19 s, so a per-basin cache is no longer a priority.
 5. Move network, dead-computation removal and layer-0 caching for historical basins:
    1.3-1.5x measured on the CPU forward. On GPU the forward is 29%, so about 10% per instance.
 
