@@ -1080,7 +1080,12 @@ Build order once this design is agreed (each a small pull request):
 9. **Second problem.** Which non-routing problem should the portability check use,
    and is there a problem you want to extend to first (which would make it worth
    training properly)? Proposed for the check: a small scheduling or packing problem,
-   chosen to share nothing with routing.
+   chosen to share nothing with routing. Job shop scheduling is the natural
+   candidate: it was considered for the paper and then left out, it has standard
+   benchmark sets (Taillard) and published learned models that could serve as frozen
+   problem modules, and it is permutation-based without being routing. Nothing for it
+   exists in the repository, so even the minimal adapter is new code, and the core
+   has to be decoupled from its routing constants first.
 10. **Pretrained models.** Any preferred or excluded sources for frozen problem
     modules (for example, only models with permissive licences and public weights)?
 11. **Autonomy.** Does a kept and re-run-confirmed change go to `main` through the
