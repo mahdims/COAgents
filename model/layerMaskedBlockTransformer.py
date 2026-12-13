@@ -5,6 +5,7 @@ import typing
 import torch as th
 import math
 from collections import OrderedDict
+from rowwise import apply_rowwise
 
 
 def simple_normalized_aggregation(n : th.LongTensor, l : int, z_nheads : int, z : th.FloatTensor) -> th.FloatTensor :
@@ -28,7 +29,7 @@ class MaskedBlockTransformer(th.nn.Module) :
 
         self.Z = th.nn.Sequential(OrderedDict([
             ('linear1',  th.nn.Linear((self.u_dim + self.v_dim), 2 * (self.u_dim + self.v_dim), bias=True, dtype=th.float32)),
-            ('relu1',    th.nn.ReLU()),
+            ('relu1',    th.nn.ReLU(inplace=True)),
             ('linear2',  th.nn.Linear(2 * (self.u_dim + self.v_dim),  self.z_dim,               bias=True, dtype=th.float32))
         ]))
 
@@ -38,7 +39,7 @@ class MaskedBlockTransformer(th.nn.Module) :
 
         self.F = th.nn.Sequential(OrderedDict([
             ('linear1',  th.nn.Linear(v_dim, 2 * (v_dim + v_dim), bias=True, dtype=th.float32)),
-            ('relu1',    th.nn.ReLU()),
+            ('relu1',    th.nn.ReLU(inplace=True)),
             ('linear2',  th.nn.Linear(2 * (v_dim + v_dim), v_dim, bias=True, dtype=th.float32))
         ]))
         th.nn.init.xavier_uniform_(self.Z[0].weight.data) ; th.nn.init.zeros_(self.Z[0].bias)
@@ -115,7 +116,7 @@ class MaskedBlockTransformer(th.nn.Module) :
         #vo = self.bn_node_vo(v + vo)
 
         # Project batch the output
-        v_new = self.F.forward(vo)
+        v_new = apply_rowwise(self.F, vo, l)
         # Debug
         #debug_layers.append(("v_new", v_new)) ; v_new.retain_grad()
 
