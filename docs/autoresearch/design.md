@@ -62,9 +62,10 @@ paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md
    stops when the gap is at most 0.1 % (`METHOD_NOTES.md` section 7 and quirk 12.g).
    `BestObj.json`, the `.sol` files and an HGS result file sit in the same folders as
    the instances. Any evaluation that leaves this in place measures something else.
-2. **The bundled sets are the paper's test sets.** `dataset/MVMoE_data` is the 1,000
-   VRPTW-100 test instances used for Table 1; the shipped checkpoints and all reported
-   numbers were selected on it. `MVMoE_data_50` has 1,000 instances, `NeuOpt_100` and
+2. **The bundled sets look like the paper's test sets.** `dataset/MVMoE_data` appears
+   to be the 1,000 VRPTW-100 test instances that Table 1 is reported on (inferred from
+   the instance count and the name of the HGS result file in the folder, not confirmed).
+   Results already published on a set make it unsuitable as an unseen test set. `MVMoE_data_50` has 1,000 instances, `NeuOpt_100` and
    `NeuOpt_50` have 10,000 each.
 3. **NeuOpt train/test provenance is unclear.** The paper says the CVRP agents were
    trained on "the 10K CVRP instances with 100 customers" from the NeuOpt benchmark and
@@ -433,13 +434,16 @@ solve --instance <file> --type <cvrp|vrptw> --seed <int> --time-limit <s> --out 
   fresh temporary home and cache directory, and starts the solver there. No reference
   cost is passed. The gap-based stopping rule is removed from this entry point; the
   run ends at the time limit.
-- The solver writes its **incumbent routes** to `<dir>` at fixed checkpoints (proposed:
-  at 1/16, 1/8, 1/4, 1/2 and 1 of the time limit) and at the end, as plain route lists.
+- The solver overwrites one **incumbent file** in `<dir>` (plain route lists, written
+  atomically) every time it finds a better solution. The harness watches the file,
+  and on each change takes a copy and stamps it with its own clock. The solver does
+  not report times.
 - The harness's **checker**, which has its own instance parser and distance function,
   recomputes each written solution: every customer exactly once, capacity on every
   route, time windows and service times for VRPTW, routes start and end at the depot,
   and the cost. An infeasible or missing final solution fails the run. The anytime
-  curve is built from checked checkpoints, not from a log the solver writes.
+  curve is built from these checked, harness-timed copies, so its resolution is the
+  harness's polling interval (proposed: 0.1 s), not a handful of checkpoints.
 - The checker is itself tested: it must reproduce `BestObj.json` from the bundled
   `.sol` files, and reject a set of deliberately broken solutions.
 - The harness records wall time, CPU time of the process tree, peak resident memory,
@@ -465,9 +469,18 @@ Mac are indicative and are never used for a time claim.
 
 **Budget sizes.** Per instance, proportional to N. Proposed starting point, to be
 calibrated: a *standard* budget of 60 s per 100 customers on one CPU core and a
-*short* budget of a quarter of that. (For orientation: 1,000 iterations of `main` at
-N = 100 took 110 to 190 s on the Mac, and the Routing Arena protocol uses 2.4 N
-seconds.) All methods get the same budget on the same hardware.
+*short* budget of a quarter of that. All methods get the same budget on the same hardware.
+
+For orientation: 1,000 iterations of `main` took 109 s at N = 50 and about 188 s at
+N = 100 on the Mac CPU, and the Routing Arena protocol uses 2.4 N seconds. The
+proposed standard budget is therefore roughly a third of the paper's 1,000-iteration
+setting on this CPU. Baseline gaps at this budget will be larger than in the paper's
+Table 1, and parts of the method that start late (beam search begins after iteration
+127) get less of the run. If results comparable with the paper matter more than
+iteration speed, the standard budget should be about three times longer and every
+compute figure in section 7.8 scales with it. The clock also includes imports, model
+loading and the warm start, which take a visible share of the 5 to 20 s smoke budgets;
+calibration has to measure that share.
 
 **Hardware regimes.** *CPU-only, one core* is the primary regime, because it is the
 one in which the comparison with HGS and ALNS is like for like. *One core plus one
@@ -486,8 +499,8 @@ Per run (one instance, one seed), from checked solutions:
 | Metric | Definition |
 |---|---|
 | Final gap | (c(T) - c_ref) / c_ref at the time limit T. Signed |
-| Primal integral | (1/T) * integral over [0, T] of g(t) dt, with g(t) the gap of the incumbent at time t (taken as 1 before the first solution). A step function over the checked checkpoints. Lower is better; it rewards reaching good solutions early |
-| Time to target | First checkpoint at which the run is at least as good as the baseline's final cost on the same instance and seed; "not reached" if never. Summarised as the share of instances reached and the median time ratio |
+| Primal integral | (1/T) * integral over [0, T] of g(t) dt, with g(t) the gap of the incumbent at time t (taken as 1 before the first solution). A step function over the checked incumbent copies. Lower is better; it rewards reaching good solutions early |
+| Time to target | First time at which the run's checked incumbent is at least as good as the baseline's final cost on the same instance and seed; "not reached" if never. Summarised as the share of instances reached and the median time ratio |
 | Feasible | Checker verdict on the final solution |
 | Peak memory | Resident and device memory, maximum over the run |
 | Throughput | Iterations and network calls per second (descriptive only) |
@@ -544,15 +557,32 @@ itself logged.
 4. *The gain is not confined to one stratum* that the idea was tuned on: the direction
    holds in a majority of strata.
 
-Proposed starting values, to be replaced after calibration: minimum effect of 3 %
-relative on gap or primal integral, 10 % on time to target, 10 % on peak memory;
-margins of 1 % relative on gap and primal integral, 5 % on time and memory. An idea
+Because signed gaps can be near zero, quality effects are measured as differences in
+percentage points (pp) of gap per instance, not as per-instance ratios. Proposed
+starting values, to be replaced after calibration: minimum effect of 0.10 pp on mean
+final gap or mean primal integral (about 3 % of the 3.7 % gap the paper reports at
+N = 100), 10 % on the median time-to-target ratio, 10 % on peak memory; margins of
+0.03 pp on gap and primal integral, 5 % on time and memory. An idea
 may declare a trade (for instance, 30 % less memory for 1 % worse gap) in its card
 before the run; a trade discovered after the run is a new idea and a new run.
 
-**Keep rule (class A).** On the dev instances, with fixed seeds on CPU, the sequence
-of incumbent costs and the final routes are identical to the baseline's; and time or
-peak memory improves by at least the minimum effect on Fir.
+**Keep rule (class A).** Equivalence and speed are tested in two separate runs,
+because under a time limit a faster candidate does more iterations and so ends
+somewhere else.
+
+1. *Equivalence run* (a harness mode with a fixed iteration cap instead of a time
+   limit, used for nothing else): on the dev instances, with fixed seeds on CPU, the
+   sequence of decisions (node, move, jump) and of incumbent costs is identical to the
+   baseline's.
+2. *Timed run:* time per iteration or peak memory improves by at least the minimum
+   effect on Fir.
+
+Rewrites such as caching, batching or sparse tensors can change floating-point
+results in the last bits, and one changed argmax sends the search down a different
+path. So if the equivalence run fails, the harness compares the networks' outputs on
+inputs captured from the baseline run: if they agree within a stated tolerance, the
+change is "numerically equivalent, trajectory differs" and is judged as class B with
+quality as a non-inferiority axis; if they do not, it is simply class B.
 
 **Calibration, before any idea is judged.** Run the baseline against itself on
 different seeds (an A/A test) at each tier. This gives the seed-to-seed spread of each
@@ -575,7 +605,7 @@ The milestone test then measures the integration branch as a whole.
 | Report a cost that is not the solution's cost | Checker recomputes from routes with its own parser and distance function |
 | Return an infeasible solution, or solve an easier problem (relaxed windows, capacity, rounding) | Checker enforces every constraint from the original instance file |
 | Use more than the budget: more threads, a GPU in the CPU regime, child processes, work at import time, results cached on disk from an earlier run | Clock starts at process start; process tree accounted and killed; scheduler-enforced cores and GPUs on Fir; CPU time compared with wall time; fresh home, cache and working directories per run; no network |
-| Write incumbents faster than they are found (a trace that lies) | Anytime curve built only from checked solutions at harness-set checkpoints |
+| Claim incumbents earlier than they are found (a trace that lies) | Anytime curve built only from checked solutions, timed by the harness's clock |
 | Memorise instances or look answers up by instance | Validation sets replaced every epoch; milestone instances do not exist until the run; diff review looks for tables keyed on instance content |
 | Exploit an accident of the encoding (customer order, coordinate frame) | Invariance checks at the milestone tier: renumbering customers, or rotating and reflecting coordinates, must not change mean quality beyond seed noise |
 | Tune on the data that decides | Dev is open and assumed overfitted; validation reveals aggregates only, is used for a bounded number of decisions, then replaced; milestone test is single-use |
@@ -684,8 +714,10 @@ Build order once this design is agreed (each a small pull request):
    VRPTW both in scope from the start?
 5. **Primary regime.** CPU-only on one core as the regime for claims, with the GPU
    regime reported beside it?
-6. **Budgets and thresholds.** The standard budget (60 s per 100 customers) and the
-   minimum effects and margins in section 7.6, as starting values before calibration.
+6. **Budgets and thresholds.** The standard budget (60 s per 100 customers, about a
+   third of the paper's 1,000-iteration setting; see section 7.4) or a longer one that
+   matches the paper at three times the compute; and the minimum effects and margins
+   in section 7.6, as starting values before calibration.
 7. **Milestone seed.** Mahdi holds the seed and triggers milestone runs. Is that
    workable, and how often?
 8. **Method boundary.** What must a candidate keep to still count as COAgents?
@@ -709,7 +741,6 @@ Looked up while writing (v) or cited from memory (m).
 - Luo, Z., Kasirzadeh, A., Shah, N. The more you automate, the less you see: hidden pitfalls of AI scientist systems. arXiv:2509.08713, 2025. (v)
 - Huang, Y. et al. Reward hacking challenges oversight of autonomous research agents. arXiv:2609.28614, 2026. (v, abstract only)
 - BaitBench: measuring agent reward hacking with optional shortcuts planted in ML tasks. arXiv:2608.30724, 2026. (v, abstract only)
-- Chan, J. S. et al. MLE-bench: evaluating machine learning agents on machine learning engineering. arXiv:2410.07095, 2024. (v)
 - Hooker, J. N. Testing heuristics: we have it all wrong. *Journal of Heuristics* 1, 1995. (m)
 - Johnson, D. S. A theoretician's guide to the experimental analysis of algorithms. DIMACS Series 59, 2002. (m)
 - Bartz-Beielstein, T. et al. Benchmarking in optimization: best practice and open issues. arXiv:2007.03488, 2020. (v)
@@ -725,4 +756,4 @@ Looked up while writing (v) or cited from memory (m).
 - Uchoa, E. et al. New benchmark instances for the capacitated vehicle routing problem. *EJOR* 257, 2017. (m)
 - Solomon, M. M. Algorithms for the vehicle routing and scheduling problems with time window constraints. *Operations Research* 35, 1987. (m)
 - Gehring, H., Homberger, J. A parallel hybrid evolutionary metaheuristic for the vehicle routing problem with time windows. EUROGEN, 1999. (m)
-- Zhou, J. et al. MVMoE: multi-task vehicle routing solver with mixture-of-experts. ICML, 2024. (m)
+- Zhou, J. et al. MVMoE: multi-task vehicle routing solver with mixture-of-experts. ICML, 2024. (reference [38] of the COAgents paper)
