@@ -74,10 +74,16 @@ with a 0.15 pp margin, per-instance mean over seeds. Analysis: `scripts/profilin
 
 | | stock | active only |
 |---|---|---|
-| Mean gap to best known | 3.704% | 3.654% |
-| Wall per solve | 31.8 s | 18.5 s (1.72x) |
-| Move network per solve | 17.8 s | 5.0 s (3.6x) |
-| Heuristics per solve | 3.6 s | 3.6 s |
+| Mean gap to best known (array 10430773) | 3.704% | 3.654% |
+| Wall per solve (timing rerun 10448006) | 31.9 s | 17.8 s (1.79x) |
+| Move network per solve (timing rerun) | 17.6 s | 4.2 s (4.2x) |
+| Jump network per solve (timing rerun) | 1.06 s | 1.06 s |
+| Heuristics per solve (timing rerun) | 3.6 s | 3.6 s |
+
+Timings come only from the rerun: in array 10430773 the jobs were sharded so that stock and active
+never shared a GPU slice, so its times are not compared. The rerun (array
+10448006: instances 0-199, 1 seed, current main with PR #16) runs both variants of each instance in
+the same task on the same slice, in alternating order.
 
 - Difference active - stock: -0.049 pp (se 0.032), two-sided 95% CI [-0.112, +0.013] pp.
   One-sided 95% upper bound +0.003 pp (t and bootstrap): non-inferior at the 0.15 pp margin.
@@ -85,9 +91,11 @@ with a 0.15 pp margin, per-instance mean over seeds. Analysis: `scripts/profilin
 - The difference behaves like a new trajectory draw. The spread of active - stock (sd 1.45 pp) equals
   the spread between two stock seeds (1.46 pp). Active is worse by more than 1 pp on 12.9% of
   instances and better by more than 1 pp on 16.4%.
-- From the best-cost trajectories: after 100, 250 and 500 stored solutions the differences are
-  +0.012, -0.002 and -0.028 pp (se about 0.035). At equal wall time (stock stopped at active's time)
-  active is 0.53 pp better (se 0.034).
+- From the best-cost trajectories of array 10430773: after 100, 250 and 500 stored solutions the
+  differences are +0.012, -0.002 and -0.028 pp (se about 0.035).
+- At equal wall time (stock stopped at active's time, both clocks from solve entry, timing rerun)
+  active is 0.48 pp better (se 0.11). The 200-instance rerun is not powered for the gap test itself
+  (diff +0.034 pp, se 0.100); the gap result above comes from the 1000-instance run.
 - cuda runs are not repeatable with the same seed. Re-running stock with the same seed on 20
   instances (job 10430774) gave the same final cost on 3 of 20, with a gap difference sd of 1.32 pp.
   MPS behaves the same way. Pairing runs by seed therefore controls nothing on GPU; the instance is
@@ -142,7 +150,7 @@ porting heuristics to C++/Numba (they are 1% of time), beam search tuning.
 
 ## Open
 
-- Active-basin input: tested on 1000 instances (section above): non-inferior, 1.7x per solve on GPU.
+- Active-basin input: tested on 1000 instances (section above): non-inferior, 1.8x per solve on GPU.
   It is not output-identical with the released weights (pooling index), so adopting it changes the
   method's outputs; that is Mahdi's decision.
 - Whether the zeroed jump attention and the Hellinger inversion are intended.
