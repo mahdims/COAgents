@@ -18,8 +18,8 @@ its arXiv link. The file name of each local copy is given in the last column.
 | Distance-aware Attention Reshaping: Enhance Generalization of Neural Solver for Large-scale Vehicle Routing Problems | Yang Wang et al. | 2024 |  | [2401.06979](https://arxiv.org/abs/2401.06979) | `Wang2024_DAR_2401.06979.pdf` |
 | Rethinking Light Decoder-based Solvers for Vehicle Routing Problems | Ziwei Huang et al. | 2025 | Accepted at ICLR 2025 | [2503.00753](https://arxiv.org/abs/2503.00753) | `Huang2025_ReLD_2503.00753.pdf` |
 | Learning to Reduce Search Space for Generalizable Neural Routing Solver | Changliang Zhou et al. | 2025 | accepted by SIGKDD 2026 | [2503.03137](https://arxiv.org/abs/2503.03137) | `Zhou2025_L2R_2503.03137.pdf` |
-| GELD: A Unified Neural Model for Efficiently Solving Traveling Salesman Problems Across Different Scales | Yubin Xiao et al. | 2025 | 21pages, 4 figures, and 14 tables | [2506.06634](https://arxiv.org/abs/2506.06634) | `Xiao2025_GELD_2506.06634.pdf` |
-| SEAFormer: A Spatial Proximity and Edge-Aware Transformer for Real-World Vehicle Routing Problems | Saeed Nasehi Basharzad et al. | 2026 | 26 pages | [2601.19395](https://arxiv.org/abs/2601.19395) | `2026_SEAFormer_2601.19395.pdf` |
+| GELD: A Unified Neural Model for Efficiently Solving Traveling Salesman Problems Across Different Scales | Yubin Xiao et al. | 2025 | arXiv preprint | [2506.06634](https://arxiv.org/abs/2506.06634) | `Xiao2025_GELD_2506.06634.pdf` |
+| SEAFormer: A Spatial Proximity and Edge-Aware Transformer for Real-World Vehicle Routing Problems | Saeed Nasehi Basharzad et al. | 2026 | arXiv preprint | [2601.19395](https://arxiv.org/abs/2601.19395) | `2026_SEAFormer_2601.19395.pdf` |
 | Rethinking Constraint Awareness for Efficient State Embedding of Neural Routing Solver | Canhong Yu et al. | 2026 |  | [2605.10122](https://arxiv.org/abs/2605.10122) | `2026_CARM_2605.10122.pdf` |
 | Efficient Decoder Scaling Strategy for Neural Routing Solvers | Qing Luo et al. | 2026 |  | [2603.00430](https://arxiv.org/abs/2603.00430) | `2026_DecoderScaling_2603.00430.pdf` |
 | Rethinking Efficiency in Neural Combinatorial Optimization: Batched Preference Optimization with Mamba | Zhenxing Xu et al. | 2026 |  | [2602.20730](https://arxiv.org/abs/2602.20730) | `2026_ECO-Mamba_2602.20730.pdf` |
@@ -46,7 +46,7 @@ its arXiv link. The file name of each local copy is given in the last column.
 | OD-Gear: Online Decomposition and Group Sampling for Expert-Guided Adversarial Routing in Scalable Capacitated Vehicle Routing | Dongbin Jiao et al. | 2026 |  | [2602.00488](https://arxiv.org/abs/2602.00488) | `2026_OD-Gear_2602.00488.pdf` |
 | Empowering Targeted Neighborhood Search via Hyper Tour for Large-Scale TSP | Tongkai Lu et al. | 2025 | The article has been accepted by Frontiers of Computer Science (FCS), with the D | [2510.20169](https://arxiv.org/abs/2510.20169) | `2025_HyperNS_2510.20169.pdf` |
 | Learning to Delegate for Large-scale Vehicle Routing | Sirui Li et al. | 2021 |  | [2107.04139](https://arxiv.org/abs/2107.04139) | `Li2021_L2D_2107.04139.pdf` |
-| Revisiting Learning to Delegate: LLM Discovered Heuristics for Large-Scale Vehicle Routing | Zhengyang Wang et al. | 2026 | 19 pages, 4 figures | [2611.31090](https://arxiv.org/abs/2611.31090) | `2026_RevisitingL2D-LLM_2611.31090.pdf` |
+| Revisiting Learning to Delegate: LLM Discovered Heuristics for Large-Scale Vehicle Routing | Zhengyang Wang et al. | 2026 | arXiv preprint | [2611.31090](https://arxiv.org/abs/2611.31090) | `2026_RevisitingL2D-LLM_2611.31090.pdf` |
 
 ## Learning to search / improvement heuristics
 
@@ -58,7 +58,7 @@ its arXiv link. The file name of each local copy is given in the last column.
 | Destroy and Repair Using Hyper Graphs for Routing | Ke Li et al. | 2025 | Accepted at AAAI2025 | [2502.16170](https://arxiv.org/abs/2502.16170) | `Li2025_DRHG_2502.16170.pdf` |
 | Neural Deconstruction Search for Vehicle Routing Problems | André Hottung et al. | 2025 | Published in TMLR | [2501.03715](https://arxiv.org/abs/2501.03715) | `Hottung2025_NDS_2501.03715.pdf` |
 | Scaling Combinatorial Optimization Neural Improvement Heuristics with Online Search and Adaptation | Federico Julian Camerota Verdù et al. | 2024 |  | [2412.10163](https://arxiv.org/abs/2412.10163) | `Verdu2024_LRBS_2412.10163.pdf` |
-| Hybrid Node-Destroyer Model with Large Neighborhood Search for Solving the Capacitated Vehicle Routing Problem | Bachtiar Herdianto et al. | 2025 | 19 pages, 10 figures | [2508.08659](https://arxiv.org/abs/2508.08659) | `2025_NodeDestroyerLNS_2508.08659.pdf` |
+| Hybrid Node-Destroyer Model with Large Neighborhood Search for Solving the Capacitated Vehicle Routing Problem | Bachtiar Herdianto et al. | 2025 | arXiv preprint | [2508.08659](https://arxiv.org/abs/2508.08659) | `2025_NodeDestroyerLNS_2508.08659.pdf` |
 | Learning to Search for Vehicle Routing with Multiple Time Windows | Kuan Xu et al. | 2025 |  | [2505.23098](https://arxiv.org/abs/2505.23098) | `2025_L2S-MultiTW_2505.23098.pdf` |
 | Cascaded Large-Scale TSP Solving with Unified Neural Guidance: Bridging Local and Population-based Search | Haoze Lv et al. | 2025 | Accepted to ECAI 2025 | [2501.14285](https://arxiv.org/abs/2501.14285) | `2025_UNiCS_2501.14285.pdf` |
 | A First Guess Is Rarely the Final Answer: Learned Local Search That Generalizes to Larger Routing Problems | Andoni Irazusta Garmendia | 2026 |  | [2604.06940](https://arxiv.org/abs/2604.06940) | `2026_LearnedLocalSearchLargerN_2604.06940.pdf` |
@@ -76,7 +76,7 @@ its arXiv link. The file name of each local copy is given in the last column.
 
 | Title | Authors | Year | Venue / status | arXiv | Local file |
 |---|---|---|---|---|---|
-| Less Is More -- On the Importance of Sparsification for Transformers and Graph Neural Networks for TSP | Attila Lischka et al. | 2024 | 14 pages, 6 figures | [2403.17159](https://arxiv.org/abs/2403.17159) | `Lischka2024_LessIsMore-sparsification_2403.17159.pdf` |
+| Less Is More -- On the Importance of Sparsification for Transformers and Graph Neural Networks for TSP | Attila Lischka et al. | 2024 | arXiv preprint | [2403.17159](https://arxiv.org/abs/2403.17159) | `Lischka2024_LessIsMore-sparsification_2403.17159.pdf` |
 | Position: Rethinking Post-Hoc Search-Based Neural Approaches for Solving Large-Scale Traveling Salesman Problems | Yifan Xia et al. | 2024 | Accepted by International Conference on Machine Learning (ICML 2024) | [2406.03503](https://arxiv.org/abs/2406.03503) | `Xia2024_SoftDist-position_2406.03503.pdf` |
 | DIFUSCO: Graph-based Diffusion Solvers for Combinatorial Optimization | Zhiqing Sun and Yiming Yang | 2023 | Accepted at NeurIPS 2023 (Spotlight) | [2302.08224](https://arxiv.org/abs/2302.08224) | `Sun2023_DIFUSCO_2302.08224.pdf` |
 | Fast T2T: Optimization Consistency Speeds Up Diffusion-Based Training-to-Testing Solving for Combinatorial Optimization | Yang Li et al. | 2025 | Published at NeurIPS 2024, the implementation code is available at https://githu | [2502.02941](https://arxiv.org/abs/2502.02941) | `Li2024_FastT2T_2502.02941.pdf` |
