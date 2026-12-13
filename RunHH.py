@@ -70,7 +70,7 @@ if __name__ == "__main__" :
     parser.add_argument('-d', '--data_dir',     default="./dataset/MVMoE_data/", type=str, dest="data_dir",     help="Directory holding instance_*.txt and BestObj.json")
     parser.add_argument('-i', '--instance',     default="instance_0",            type=str, dest="instance",     help="Instance name without the .txt extension")
     parser.add_argument('-t', '--problem_type', default="vrptw", choices=["cvrp", "vrptw"], type=str, dest="problem_type", help="'cvrp' or 'vrptw'")
-    parser.add_argument('-g', '--gpu',          default=0,                       type=int, dest="gpu_id",       help="CUDA device id (-1 for CPU)")
+    parser.add_argument('-g', '--gpu',          default=0,                       type=int, dest="gpu_id",       help="GPU id: CUDA if present, else the Mac GPU (MPS); -1 for CPU")
     args = parser.parse_args()
 
     problem_type = args.problem_type
