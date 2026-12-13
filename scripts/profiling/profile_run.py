@@ -9,7 +9,9 @@ record with:
     jump agent inference, local-search heuristics, jump decoding
     (predictJump / predictBeam, which includes its own inference),
     ALNS warm start
-  * peak process RSS, and on MPS / CUDA the peak device memory seen
+  * peak process RSS, and device memory: on CUDA the peak allocated, on MPS
+    the largest driver allocation seen right after a network call (MPS has no
+    peak counter, so short-lived tensors inside a call are not captured)
 
 Use --cprofile to also dump a cProfile file for snakeviz / pstats.
 
@@ -170,6 +172,7 @@ def main() :
                    for k, v in sorted(stats.items())},
         "peak_rss_mb": round(rss_mb, 1),
         "peak_device_mb": round(peak_dev[0] / 2**20, 1),
+        "device_mem_kind": {"cuda": "peak", "mps": "max_allocated_after_call"}.get(dev_kind, "none"),
     }
     print("PROFILE " + json.dumps(rec))
     if args.out :

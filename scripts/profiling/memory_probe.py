@@ -6,7 +6,9 @@ Sub-commands (run from the repo root with the project Python):
           basins B, the solutions per basin and the total S. Optionally saves
           the history sample of every jump for the `check` command.
   peak    One forward pass on a synthetic history of a given size (S, N, B) in
-          this process; prints the peak RSS added on top of the loaded models.
+          this process; prints the peak RSS added on top of the loaded models
+          (and device memory: a true peak on CUDA, the allocation left after
+          the call on MPS).
   sweep   Runs `peak` in a fresh process for a grid of sizes and variants.
   check   On samples saved by `trace`: compare the stock jump inference with
           the row-restricted and chunked versions (max abs difference, same
@@ -188,10 +190,11 @@ def load_models(problem_type, device_kind) :
 def cmd_peak(args) :
     import numpy as np
     import torch as th
-    if args.threads > 0 :
-        th.set_num_threads(args.threads)
     from inferance import model_inference, E2E_model_inference
     (model, modelE2E, device, gpu_id) = load_models(args.problem_type, args.device)
+    # Importing the model code resets torch to one thread, so set the count afterwards.
+    if args.threads > 0 :
+        th.set_num_threads(args.threads)
     sample = synthetic_sample(args.S, args.N, args.B)
     refs = synthetic_references(args.B, args.N)
     # Warm up on a tiny history so lazy allocations do not count as the peak.
@@ -202,6 +205,9 @@ def cmd_peak(args) :
     if args.variant.startswith("hellinger") :
         preds = np.random.default_rng(1).random((args.S, args.N * args.N), dtype=np.float32)
 
+    # CUDA reports a true peak. MPS only exposes the driver's current allocation,
+    # read here after the call: it misses freed temporaries and includes cached blocks.
+    device_mem_kind = {"cuda": "peak", "mps": "allocated_after_call"}.get(device.type, "none")
     def dev_peak() :
         if device.type == "cuda" : return th.cuda.max_memory_allocated() / 2**20
         if device.type == "mps"  : return th.mps.driver_allocated_memory() / 2**20
@@ -219,7 +225,7 @@ def cmd_peak(args) :
     rec = {"variant": args.variant, "S": args.S, "N": args.N, "B": args.B, "device": device.type,
            "threads": th.get_num_threads(), "seconds": round(time.perf_counter() - t0, 3),
            "peak_rss_added_mb": round(rss_mb() - base, 1), "base_rss_mb": round(base, 1),
-           "peak_device_added_mb": round(dev_peak() - base_dev, 1)}
+           "device_added_mb": round(dev_peak() - base_dev, 1), "device_mem_kind": device_mem_kind}
     print("PEAK " + json.dumps(rec))
 
 
