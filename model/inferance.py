@@ -120,17 +120,26 @@ def model_inference(inference_batches : typing.List[ Sample ], model: th.nn.Modu
     return predictions
 
 
-def build_load_model(path_checkpoint : str) -> th.nn.Module :
-    
+# Input sizes of the networks. They come from the problem adapter
+# (problems/base.py: ui_dim, up_dim, vi_dim, vp_dim, n_moves); without one,
+# the routing defaults from datastructures are used.
+def _input_sizes(sizes = None) -> typing.Tuple[ int, int, int, int, int ] :
+    if sizes is None :
+        return (PARAM_UI_DIM, PARAM_UP_DIM, PARAM_VI_DIM, PARAM_VP_DIM, PARAM_NEDGES_TYPE)
+    return (sizes.ui_dim, sizes.up_dim, sizes.vi_dim, sizes.vp_dim, sizes.n_moves)
+
+
+def build_load_model(path_checkpoint : str, sizes = None) -> th.nn.Module :
+    (ui_dim, up_dim, vi_dim, vp_dim, n_moves) = _input_sizes(sizes)
     # Initialize model
     model = HeuristicNet(
-        PARAM_UI_DIM,
-        PARAM_UP_DIM,
+        ui_dim,
+        up_dim,
         PARAM_U_DIM,
-        PARAM_VI_DIM,
-        PARAM_VP_DIM,
+        vi_dim,
+        vp_dim,
         PARAM_V_DIM,
-        PARAM_NEDGES_TYPE,
+        n_moves,
         PARAM_EZ_DIM,
         PARAM_GGCN0_Z_DIM,
         PARAM_GGCN0_DROP,
@@ -151,14 +160,15 @@ def build_load_model(path_checkpoint : str) -> th.nn.Module :
     return model
 
 
-def build_load_E2E_model(path_checkpoint : str) -> th.nn.Module :
-    model = E2ENet(PARAM_UI_DIM,
-                         PARAM_UP_DIM,
+def build_load_E2E_model(path_checkpoint : str, sizes = None) -> th.nn.Module :
+    (ui_dim, up_dim, vi_dim, vp_dim, n_moves) = _input_sizes(sizes)
+    model = E2ENet(ui_dim,
+                         up_dim,
                          PARAM_U_DIM,
-                         PARAM_VI_DIM,
-                         PARAM_VP_DIM,
+                         vi_dim,
+                         vp_dim,
                          PARAM_V_DIM,
-                         PARAM_NEDGES_TYPE,
+                         n_moves,
                          PARAM_EZ_DIM,
                          PARAM_GGCN0_Z_DIM,
                          PARAM_GGCN0_DROP,
