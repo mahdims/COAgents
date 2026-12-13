@@ -4,8 +4,8 @@
 # so both variants of a pair share the node and the timings stay comparable.
 # Submit (primary test, 1000 instances x 2 seeds):
 #   sbatch --array=0-39 scripts/fir/ab_moves_input.sbatch
-# A/A repeat check:
-#   sbatch --array=0-3 --export=ALL,N=20,SEEDS=1,VARIANTS=stock,stock_rep,TAG=aa scripts/fir/ab_moves_input.sbatch
+# A/A repeat check (separate variants with ":" here, since --export splits on commas):
+#   sbatch --array=0-3 --export=ALL,N=20,SEEDS=1,VARIANTS=stock:stock_rep,TAG=aa scripts/fir/ab_moves_input.sbatch
 #SBATCH --account=def-reiwalt1
 #SBATCH --job-name=coagents-ab
 #SBATCH --gpus=nvidia_h100_80gb_hbm3_1g.10gb:1
@@ -25,6 +25,7 @@ N="${N:-1000}"
 FIRST="${FIRST:-0}"
 SEEDS="${SEEDS:-2}"
 VARIANTS="${VARIANTS:-stock,active}"
+VARIANTS="${VARIANTS//:/,}"
 TAG="${TAG:-main}"
 NTASKS="${SLURM_ARRAY_TASK_COUNT:-1}"
 TASK="${SLURM_ARRAY_TASK_ID:-0}"
