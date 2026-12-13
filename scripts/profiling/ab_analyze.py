@@ -81,4 +81,5 @@ if __name__ == "__main__":
     for lab, key in (("wall", "wall"), ("moves net", "t_moves"), ("jump net", "t_jump"), ("heuristics", "t_heur")):
         mb = np.mean([by[(a.base, k)][s][key] for k in inst for s in seeds])
         mt = np.mean([by[(a.treat, k)][s][key] for k in inst for s in seeds])
-        print(f"{lab:11s} {a.base} {mb:7.2f} s   {a.treat} {mt:7.2f} s   ratio {mb / mt:5.2f}x")
+        if mt > 0:
+            print(f"{lab:11s} {a.base} {mb:7.2f} s   {a.treat} {mt:7.2f} s   ratio {mb / mt:5.2f}x")
