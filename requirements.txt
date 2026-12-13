@@ -1,7 +1,7 @@
 # Core
 torch==2.4.*
 # The code uses np.bool, which only exists again from NumPy 2.0
-numpy>=2.0,<2.3
+numpy>=2.0,<3
 networkx>=3.2
 pandas>=2.0
 h5py>=3.10
