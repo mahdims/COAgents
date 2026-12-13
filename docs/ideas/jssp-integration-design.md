@@ -1,33 +1,35 @@
 # Bringing job shop scheduling into COAgents: integration and training design
 
-Status: draft for Mahdi's review, 2026-12-13. Companion to
-[jssp-readiness.md](jssp-readiness.md), which shows that no JSSP code exists yet.
-This note follows the three-layer split and the two invariants of the
-autoresearch design (`docs/autoresearch/design.md` section 4, branch
-`autoresearch/design`).
+Status: draft for Mahdi's review, 2026-12-13, revised after an independent
+review. Companion to [jssp-readiness.md](jssp-readiness.md), which shows that
+no JSSP code exists yet. This note follows the three-layer split and the two
+invariants of the autoresearch design (`docs/autoresearch/design.md`
+section 4, branch `autoresearch/design`).
 
 ## 1. Goal and what counts as success
 
-JSSP is the portability check for COAgents: the core (search-history graph,
-graph layers and history transformer, node and move heads, main loop) is meant
-to work on search trajectories and to carry over to problems that share nothing
-with routing. The JSSP port succeeds as an experiment if:
+JSSP is the portability check for COAgents. The core is the search-history
+graph, the graph layers and history transformer, the node and move heads, and
+the main loop. It is meant to work on search trajectories and to carry over to
+problems that share nothing with routing. The JSSP port succeeds as an
+experiment if:
 
-1. The core code is unchanged apart from reading sizes (feature width, number
-   of moves) from the adapter. Everything JSSP-specific sits in a JSSP adapter
-   and a JSSP problem module.
-2. A COAgents run on JSSP, with selection heads trained only on JSSP proxy
-   data, beats the same loop with random node and move choice at equal
-   budget. Without this, the learned agents add nothing.
-3. It is competitive with learned JSSP improvement heuristics (L2S, TBGAT) at
-   matched step and time budgets on Taillard and DMU.
+1. The core code is unchanged apart from reading sizes (feature widths, number
+   of moves) and a few loop thresholds from the adapter. Everything
+   JSSP-specific sits in a JSSP adapter and a JSSP problem module.
+2. With selection heads trained on JSSP data, COAgents beats non-learned
+   operator control at equal wall time. The controls are uniform random choice,
+   adaptive roulette (the existing `ALNSLocal`), a bandit, and the best single
+   move run alone. If it does not, the learned agents add nothing.
+3. On Taillard and DMU it is competitive at equal wall time with learned JSSP
+   improvement heuristics (L2S, TBGAT) and with a strong classical tabu search.
 
 A fourth result, if it holds, is the strongest evidence for the core idea:
-**VRP-trained core weights transfer.** The GGCN, the block transformer and the
-node head are started from the released CVRP checkpoint, and only the input
-projections and move embeddings are trained on JSSP. If that matches training
-from scratch for much less compute, the core has learned something about
-search trajectories rather than about routes.
+**VRP-trained core weights transfer.** The core is started from the released
+CVRP checkpoint and only the problem-specific input layers are trained. If
+that beats a randomly initialised core trained the same way, the core has
+learned something about search trajectories rather than about routes
+(section 7, E4).
 
 ## 2. Literature that shapes the design
 
@@ -35,321 +37,407 @@ The ten JSSP entries in the paper's bibliography, plus newer work. "Weights"
 means trained checkpoints in the public repository, checked on GitHub on
 2026-12-13.
 
-| Work | Type | What it is to us | Code / weights / licence |
+| Work | Type | Role here | Code / weights / licence |
 |---|---|---|---|
-| L2D, Zhang et al., NeurIPS 2020 | Constructive dispatching, GIN on the disjunctive graph, PPO | Frozen jump proposer (section 5) | `zcaicaros/L2D`; weights 6x6 to 30x20; no licence file |
-| L2S, Zhang et al., ICLR 2024 (bib keys `JSSP_E2E`, `L2S`) | Improvement: policy picks an N5 swap, GPU message-passing makespan evaluator | Closest published analogue to our move agent; frozen encoder and frozen "neural move"; main baseline | `zcaicaros/L2S`; weights for 10x10 etc.; no licence file |
-| TBGAT, Zhang et al., UAI 2024 | L2S with forward and backward topological-sort attention | Better frozen encoder for per-operation features; baseline | `zcaicaros/TBGAT`; weights 10x10, 20x10, 20x20; no licence file |
-| SLIM (self-labelling), Corsini et al., NeurIPS 2024 | Pointer-network constructive model trained by self-labelling | Frozen sampler of diverse jump candidates; also its training trick (section 6.4) | `AndreaCorsini1/SelfLabelingJobShop`; weights; no licence file |
-| NeuroLS, Falkner et al., 2022 | RL meta-controller over local search operators and perturbations, JSSP and CVRP | Nearest competitor in spirit (operator plus perturbation control); a must-run baseline | `jokofa/NeuroLS`, MIT; JSSP checkpoints 15x15, 20x15 |
-| ScheduleNet, Park et al., 2021 | Multi-agent constructive scheduling | Background; not needed | weights not checked |
-| DANIEL, Wang et al., 2023; FJSP-DRL, Song et al., 2023 | FJSP constructive | Only if we go to FJSP | in the MIT benchmark repo below |
-| MIStar, Wang et al., NeurIPS 2025 | FJSP improvement with a memory of past trajectories, heterogeneous GNN | The most similar idea to ours published so far (decisions from search history), on FJSP. Must be cited and compared if we do FJSP | no public code found |
-| JSSP positional encoding (`JSSP_PE`, ICMLA 2023) | Positional encodings for graph transformers on JSSP and TSP | Input to the positional part of the per-operation features | not checked |
-| Decision Transformer for NLS, 2025; NS4S (LLM neighbourhood search), IJCAI 2025; neural deconstruction search for FJSP, 2026 | Newer learned local search | Related-work positioning; NDS reports new upper bounds, so it sets the bar | various |
-| JSSP benchmark suite, Reijnen et al. 2023 (`benchmark_jssp`) | Environments, instance readers, CP-SAT and GA baselines, L2D/DANIEL/FJSP-DRL | Instance loading and baselines | MIT |
-| `job_shop_lib` (Ariño) | Python library: instances (Taillard, DMU, ABZ, ...), dispatching, OR-Tools solver, graph representations | Candidate base for the adapter's instance and solution code | MIT |
+| L2D, Zhang et al., NeurIPS 2020 | Constructive dispatching, GIN on the disjunctive graph, PPO | Secondary jump proposer (section 5) | `zcaicaros/L2D`; weights 6x6 to 30x20; no licence file |
+| L2S, Zhang et al., ICLR 2024 (bib keys `JSSP_E2E`, `L2S`) | Improvement: policy picks an N5 swap, GPU message-passing makespan evaluator | Closest published analogue of our move agent; optional frozen move; main learned baseline | `zcaicaros/L2S`; weights for 10x10 and others; no licence file |
+| TBGAT, Zhang et al., UAI 2024 | L2S with forward and backward topological-sort attention | Optional frozen encoder; baseline | `zcaicaros/TBGAT`; weights 10x10, 20x10, 20x20; no licence file |
+| SLIM (self-labelling), Corsini et al., NeurIPS 2024 | Pointer-network constructive model trained by self-labelling | Primary frozen jump proposer | `AndreaCorsini1/SelfLabelingJobShop`; weights; no licence file |
+| NeuroLS, Falkner et al., ECML-PKDD 2022 | RL meta-controller over local search operators and perturbations, on JSSP and CVRP | The nearest competitor in spirit; a required baseline | `jokofa/NeuroLS`, MIT; JSSP checkpoints 15x15, 20x15 |
+| Tassel et al., 2021 | RL dispatching environment for JSSP | Related work | not checked |
+| Pirnay and Grimm, 2024 | Self-improvement for neural CO, including JSSP | Related work; also an alternative training scheme | not checked |
+| ScheduleNet, Park et al., 2021 | Multi-agent constructive scheduling | Background | not checked |
+| DANIEL, Wang et al., 2023; FJSP-DRL, Song et al., 2023 | FJSP constructive | Only if we go to FJSP | in the MIT benchmark repository below |
+| MIStar, Wang et al., NeurIPS 2025, arXiv 2603.02846 | FJSP improvement heuristic with a memory of past trajectories | The published idea closest to ours (decisions from search history), on FJSP. Must be cited, and compared with if we do FJSP | no public code found |
+| `JSSP_PE` (ICMLA 2023) | Positional encodings for graph transformers on JSSP and TSP | Candidate positional part of the per-operation features | not checked |
+| Decision Transformer for NLS, 2025; NS4S (LLM neighbourhood search), IJCAI 2025; neural deconstruction search for flexible job scheduling, Machine Learning 2026 | Newer learned search | Positioning. NDS reports new upper bounds on two Taillard instances, so it sets the bar | various |
+| GP hyper-heuristics for dispatching rules (Branke, Nguyen, Zhang and others) | Generated rules | Related work on the hyper-heuristic side | — |
+| Classical: TSAB and i-TSAB (Nowicki and Smutnicki 1996, 2005); N4 (Dell'Amico and Trubian 1993); N7 tabu search (Zhang et al. 2007, 2008); TS/PR (Peng, Lü, Cheng 2015) | Tabu and path-relinking metaheuristics | The real state of the art on Taillard; at least one is a required baseline | published |
+| JSSP benchmark suite, Reijnen et al. 2023 (`benchmark_jssp`) | Environments, instance readers, CP-SAT and GA baselines, L2D, DANIEL, FJSP-DRL | Instance loading and baselines | MIT |
+| `job_shop_lib` (Ariño) | Python library: Taillard, DMU, ABZ and other instances, dispatching rules, OR-Tools solver, graph representations | Candidate base for the adapter's instance and solution code | MIT |
 
-Two things follow from the licence column. MIT code (`job_shop_lib`, the
-benchmark suite, NeuroLS) can be copied in. The four repositories with
-trained JSSP models that matter most (L2D, L2S, TBGAT, SLIM) publish no
-licence. Their weights can be downloaded for research runs, but they should not
-be committed to this repository or released with it, and anything we publish
-should either ask the authors or retrain. This is decision D3.
+On licences: MIT code (`job_shop_lib`, the benchmark suite, NeuroLS) can be
+copied in. The four repositories with the trained JSSP models that matter most
+(L2D, L2S, TBGAT, SLIM) publish no licence. Their weights can be downloaded
+for research runs, but should not be committed to this repository or released
+with it. Before publishing, either ask the authors or retrain. See decision D3.
 
-The literature also tells us what the JSSP-specific search knowledge is:
-moves are defined on the critical path (N1 swaps, N5 block-end swaps, N6, N7
-insertions), makespan is a longest path in the disjunctive graph, and good
-features are the head and tail of each operation (earliest start, time to the
-end) and whether it is critical. That knowledge belongs in the adapter.
+The literature also says where JSSP search knowledge lives. Moves are defined
+on the critical path (N1, N4, N5, N6, N7), and their strength comes from tabu
+search rather than from plain descent. Makespan is a longest path in the
+disjunctive graph. Useful per-operation features are the head and tail
+(earliest start, and time from the end of the operation to the end of the
+schedule) and whether the operation is critical. All of this belongs in the
+adapter.
 
 ## 3. The interface the core needs
 
-Today the core reads routing data directly (`VRP_MAX_*` constants,
-`embed_sample` reading depots and time windows, `PARAM_NEDGES_TYPE = 19`). The
-first build task, before any JSSP code, is to put an adapter interface in
-between and make the existing VRP code its first implementation. This is a
-class A change in autoresearch terms: the VRP trajectory must stay identical,
-checked by the trajectory-equivalence test.
+Today the core reads routing data directly. The first build task, before any
+JSSP code, is to put an adapter interface in between and make the existing VRP
+code its first implementation. Places where routing leaks into the core:
+
+| Leak | Where | Fix |
+|---|---|---|
+| Size constants | `VRP_MAX_*`, `PARAM_NEDGES_TYPE = 19` in `model/datastructures.py` | read from the adapter |
+| Problem-specific global features | `u[1..3]` = routes, customers, capacity over demand (`historyHH.py:36-43`) | move to an adapter-defined block; the core keeps only generic slots |
+| Raw cost scale | `u[0]` is the raw cost; `u[5..6]` are raw sums and squared differences. Makespans are about 100 times CVRP costs | normalise in the core, by the cost of the basin's root or a per-instance lower bound. Transfer cannot work without this |
+| Two per-problem move tables | the move head's embedding table, **and** the edge-type embedding `ez` used by the GGCN. The jump is edge type `PARAM_NEDGES_TYPE` | both are sized `n_moves + 1` and both are problem-specific layers |
+| Element alignment | the backbone assumes element `i` is the same object across all solutions (customer `i`) | holds for JSSP (operation `i`); state it as part of the contract |
+| Solution storage | `t` is a depot-delimited route sequence rebuilt by `get_solution` | adapter `encode` / `decode` |
+| Jump interface | `E2ENet` runs on the whole history; the Hellinger rule chooses among per-solution heat-maps before decoding; beam search after iteration 127 | the module receives the history (or the core's per-solution embeddings) and returns candidates. The VRP jump is left as it is behind this interface |
+| Initial phase and stopping | `ALNSLocal` warm start; stopping at 0.1 % gap to the best known solution | the warm start becomes a generic adaptive-roulette phase over the adapter's moves. Benchmarks stop on time only, never on the best known solution, so the comparison with L2S stays fair |
+| Loop thresholds | stagnation 12, basin size 96, basins 32, tuned for 19 moves | adapter-supplied defaults, tuned per problem in E2 |
+
+Proposed contract:
 
 ```
 class ProblemAdapter:
-    # sizes the core reads instead of constants
-    n_moves: int                 # 19 for VRP
-    element_feature_dim: int     # raw per-element features (v), 6 for VRP
-    global_feature_dim: int      # raw problem-specific global features
+    n_moves: int
+    element_feature_dim: int        # raw per-element features (v)
+    global_feature_dim: int         # problem-specific global features
+    loop_defaults: dict             # stagnation, basin size, number of basins
 
     read_instance(path) -> Instance
-    initial_solution(instance, seed) -> Solution          # savings for VRP
+    initial_solution(instance, rng) -> Solution
     cost(solution) -> float
-    apply_move(move_id, solution, rng) -> Solution        # one move = one local search with one operator, as today
-    element_features(solution) -> array[n_elements, element_feature_dim]
-    element_positions(solution) -> array[n_elements, pos_dim]   # positional part of v
-    global_features(solution) -> array[global_feature_dim]
-    distance(a, b) -> float                                # for jump diversity
-    encode(solution) / decode(code)                        # what history stores (t today)
+    cost_scale(instance) -> float   # used by the core to normalise costs
+    apply_move(move_id, solution, rng) -> Solution
+        # must return a feasible solution; deterministic given (solution, rng seed)
+    element_features(solution), element_positions(solution), global_features(solution)
+    distance(a, b) -> float
+    encode(solution) -> array ; decode(instance, code) -> Solution
 
-class ProblemModule:                                       # frozen network, optional
-    propose(instance, anchor_solutions, k, rng) -> list[Solution]          # jump candidates
-    element_embeddings(instance, solution) -> array[n_elements, d] | None  # optional extra v features
+class ProblemModule:                # frozen networks, optional
+    propose(instance, history_view, k, rng) -> list[Solution]
+    element_embeddings(instance, solution) -> array | None
 ```
 
-What stays in the core: the generic global features (cost, gap to parent,
-children statistics, random-walk positional features on the search graph), the
-search graph and basins, both networks' backbone and heads, the masks, the
-stagnation rule and the choice of when and from which basin to jump. The core
-treats a solution as a cost, a block of per-element features and a parent, a
-move id and an outcome, which is exactly the contract in the autoresearch
-design.
+Two semantic rules go in the contract, because the core relies on them:
 
-One change inside the core is needed for transfer: the per-move embedding table
-in the move head has `n_moves` rows, so it is per problem. The head itself
-(scoring a solution embedding against a move embedding) stays shared. Section 7
-uses this to test transfer.
+- **Ties and uphill results.** The core masks children whose cost is at least
+  the parent's, and PSG2 drops uphill leaves. Strict descent therefore needs a
+  definition of "better" with no ties. For JSSP, "better" is lexicographic:
+  makespan first, then a secondary objective that breaks plateaus (number of
+  critical operations, or the sum of operation tails). Moves meant to escape,
+  such as a tabu walk or a kick, return the best solution they saw, not the
+  last one. A kick that comes back worse is recorded and masked as today; that
+  is the intended behaviour.
+- **Determinism.** The "pair already expanded" mask assumes that applying the
+  same move to the same solution gives the same result. Randomised moves take
+  a seed derived from the solution's hash and the move id, so the assumption
+  holds.
+
+The VRP refactor must keep the VRP trajectory identical (autoresearch class A,
+checked by the trajectory-equivalence test). Cost normalisation and the generic
+warm start do change the VRP trajectory. They are therefore a separate class B
+step, run after the pure refactor and evaluated on VRP like any other change.
 
 ## 4. The JSSP adapter
 
-**Representation.** An instance is `n` jobs by `m` machines with processing
-times and machine orders. A solution is one operation order per machine (an
+### 4.1 Representation
+
+An instance is `n` jobs on `m` machines, with processing times and a machine
+order for each job. A solution is one operation order per machine (an
 orientation of the disjunctive graph), stored as an `m x n` integer array.
-Makespan is the longest path, computed in O(nm) by a topological pass; the
-same pass gives each operation's head (earliest start) and tail. A semi-active
-schedule is always feasible if the orientation is acyclic, and every move below
-keeps it acyclic by construction (the N5 and N7 results), so feasibility is not
-an issue the core has to see.
+Makespan is the longest path. One topological pass computes it in O(nm), and
+the same pass gives each operation's head and tail.
 
-**Elements.** One element per operation, so `n_elements = n * m` (100 for
-10x10, 400 for 20x20, 2000 for 100x20). This is the same order as VRP's N,
-except for DMU and Taillard 50x20 and 100x20, which hit the memory problems
-already documented for large N (see the memory-reduction note).
+**Feasibility is guaranteed per move, not assumed.** Swapping adjacent critical
+operations (N1, N5) never creates a cycle. Insertion moves (N4, N6, N7) are
+feasible only when sufficient conditions on heads and tails hold, and those
+conditions are tested for each candidate. Moves that rebuild part of the
+schedule (job reinsertion, ruin and recreate) build an active or semi-active
+schedule, which is feasible by construction. Machine re-sequencing can create
+cycles through other machines unless delayed precedences are taken into
+account (Dauzère-Pérès and Lasserre 1993), so it uses them. As a backstop,
+every result goes through a cycle check, and a move that fails returns its
+input unchanged. A property test runs every move on random instances and
+asserts acyclicity and the makespan computation.
 
-**Moves.** The VRP move set has 19 operators, each run to its own local
-optimum. The JSSP set should have the same character: each id is one
-neighbourhood, applied by local search until no improvement, on a copy.
-Proposed set of 12:
+### 4.2 Elements and features
 
-| id | move | note |
-|---|---|---|
-| 0 | N1: swap adjacent critical operations on a machine | van Laarhoven et al. 1992 |
-| 1 | N5: swap first two or last two operations of a critical block | Nowicki and Smutnicki 1996 |
-| 2 | N6: move an operation to the start or end of its critical block | Balas and Vazacopoulos 1998 |
-| 3 | N7: N6 plus moves into the block interior | Zhang et al. 2007 |
-| 4 | Critical-path insertion to another position on the same machine | |
-| 5 | Job reinsertion: remove all operations of one job and reinsert greedily | small ruin and recreate |
-| 6 | Machine reoptimisation: re-sequence one bottleneck machine (one-machine problem with heads and tails, Schrage) | shifting-bottleneck step, Adams et al. 1988 (`admas_instance` in the bib) |
-| 7 | Time-window ruin and recreate with a dispatching rule (MWKR) | |
-| 8 | Same with SPT | |
-| 9 | Tabu walk on N5 for k steps (short TSAB-style walk, accepts uphill) | gives the agent an escape move |
-| 10 | Random N5 kick (perturbation) | |
-| 11 | Frozen neural move: apply L2S or TBGAT's top-ranked N5 swap repeatedly while it improves | a frozen model as a low-level heuristic; optional |
+There is one element per operation, so `n_elements = n * m`: 100 for 10x10,
+400 for 20x20, 2000 for 100x20. Up to 20x20 this is the same order as VRP's N.
+At 50x20 and 100x20 the memory limits documented for large-N VRP apply.
 
-Moves 0 to 4 are first-improvement local searches on the critical path, which
-is cheap with incremental head and tail updates. Move 11 is how a frozen
-improvement model can be used without letting it make the core's decisions:
-the core decides when to call it, from which solution.
+Per-element raw features (v):
+- solution-independent: processing time, normalised position in the job, job
+  and machine identity (fixed random codes, since numbering is arbitrary);
+- solution-dependent: head and tail divided by makespan, slack
+  (`makespan - head - tail - p`, normalised), critical flag, and whether the
+  operation is at the start or end of a critical block.
 
-**Element features (v, raw).** Processing time; machine index and job index
-(as learned embeddings or random fixed codes, sizes vary by instance);
-position of the operation in its job (normalised); head and tail normalised by
-makespan; slack (`makespan - head - tail - p`); critical flag; whether the
-operation is first or last in a critical block. The first four do not depend on
-the solution; the rest do.
+Positional part: a sinusoidal encoding of the head (start time) plus an
+encoding of the rank in the machine sequence. This replaces the cyclic route
+encoding. It is the choice the commented-out line in the paper's appendix
+pointed at. `JSSP_PE` and TBGAT's topological-sort embeddings are the
+alternatives to compare.
 
-**Positions.** For VRP the positional part is a cyclic encoding of the position
-in the route sequence. For JSSP the natural analogue is a sinusoidal encoding of
-the operation's start time (head) plus one of its rank in its machine
-sequence. This is the line that was commented out in the paper's appendix
-("different approaches are used for VRP and JSSP"), and `JSSP_PE` and TBGAT's
-topological-sort embeddings are the two literature choices to compare.
+Global problem-specific features: `n`, `m`, makespan over the lower bound
+`max(max job length, max machine load)`, number of critical blocks, and number
+of operations on the critical path.
 
-**Global features.** Problem-specific: `n`, `m`, the lower bound
-`max(max job length, max machine load)`, makespan over that bound, number of
-critical blocks, critical-path length in operations.
+**Distance** between two solutions: the fraction of same-machine operation
+pairs ordered differently. This replaces the edge-adjacency comparison in the
+Hellinger jump.
 
-**Distance.** Fraction of disjunctive pairs (same machine) ordered differently
-in the two solutions. This replaces the edge-adjacency comparison in the
-Hellinger jump; it is cheap and well defined.
+**Initial solution:** the FDD/MWKR dispatching rule, which L2S and TBGAT start
+from (their checkpoint names carry `fdd-divide-mwkr`), so the starting points
+match.
 
-**Initial solution.** MWKR dispatching, which is what L2S and TBGAT start from,
-so step counts are comparable.
+### 4.3 Low-level moves
+
+On VRP, each of the 19 moves is one operator run to its own local optimum, and
+the operators differ in character (intra-route, inter-route, segment, and
+route-level moves). On JSSP the critical-path neighbourhoods are nested:
+N5 ⊂ N1, N6 ⊂ N7, and critical insertion is roughly N7. Plain descent on them
+also stalls quickly on makespan plateaus. A set of 12 near-duplicate descents
+would give the move agent nothing to learn. The proposal is instead 9 moves of
+clearly different character, built from the well-known JSSP neighbourhoods:
+
+| id | move | character | source |
+|---|---|---|---|
+| 0 | N7 descent with the lexicographic tie-break | intensify, small steps | Zhang et al. 2007 |
+| 1 | N5 tabu walk, short (about 50 iterations), returns the best seen | intensify through plateaus | Nowicki and Smutnicki 1996 (TSAB) |
+| 2 | N7 tabu walk, long (about 500 iterations), returns the best seen | deeper intensification, about 10 times the cost of move 1 | Zhang et al. 2008 |
+| 3 | N4 descent (moves an operation to the front or back of its block, with Dell'Amico–Trubian conditions) | a different neighbourhood shape | Dell'Amico and Trubian 1993 |
+| 4 | Bottleneck machine re-optimisation: solve the one-machine problem with heads, tails and delayed precedences (Carlier's branch and bound, capped) on the most loaded critical machine, then re-optimise the others | large structured change | shifting bottleneck, Adams, Balas and Zawack 1988 (`admas_instance` in the bib) |
+| 5 | Job reinsertion: remove all operations of the job with the most critical operations, then reinsert them at their best positions | medium ruin and recreate | — |
+| 6 | Time-window ruin and recreate: free all operations that start in a random window of 20 % of the makespan, and rebuild them with FDD/MWKR | medium to large ruin and recreate | — |
+| 7 | Machine-block shuffle kick: random feasible swaps on two machines, then N5 descent | diversify | perturbation in iterated local search |
+| 8 | Frozen neural move (optional): apply L2S or TBGAT's top-ranked N5 swap repeatedly while it improves | learned intensification | L2S / TBGAT weights |
+
+Moves 0 to 3 need incremental head and tail updates to be fast enough. A
+Numba or vectorised NumPy evaluator is part of the adapter work. Move costs
+differ by orders of magnitude, so labels account for time (section 6.3), and
+experiments compare at equal wall time.
+
+E2 measures the spread between moves before any training. If one move wins
+almost everywhere, the set is revised before training, not after.
 
 ## 5. The problem module: the jump, with frozen models
 
-The VRP jump agent (`E2ENet`) is a trained DACT-based network that outputs an
-edge heat-map, decoded greedily or by beam search. It was the slowest part to
-train. Per invariant 2, the JSSP version starts with frozen models and nothing
-trained, and adds training only if needed. Three levels, matching the three
-uses in the autoresearch design:
+On VRP the jump agent (`E2ENet`) is a trained DACT-based network that outputs
+an edge heat-map. It was the slowest part to train. Per invariant 2, the JSSP
+version starts with frozen models and no training, and adds training only if
+needed. The trained VRP `E2ENet` is not reused: its decoder is a heat-map over
+customer edges and has no JSSP meaning.
 
-**Level 0, proposal generator (no training).** The core decides that it is time
-to jump and which basins to diversify from, as today. The module returns `k`
-candidate solutions; the core keeps the one that maximises its existing
-diversity weighting (distance to the best solution of each basin) among the
-candidates whose makespan is within a tolerance of the best. Two frozen
-sources:
+**Level 0: proposal generator, no training.** As today, the core decides when
+to jump and which basins to diversify from. The module returns `k`
+candidates. The core keeps the candidate that maximises its diversity
+weighting (distance to the best solution of each basin) among those within a
+makespan tolerance of the best candidate, falling back to the best candidate if
+none qualifies. Proposers:
 
-- *Anchored ruin and recreate with L2D.* Keep the schedule of the current best
-  solution up to a time `t` (all operations with head < t, so the partial
-  schedule is consistent), and let L2D dispatch the rest. Varying `t` and
-  sampling from L2D's policy instead of taking its argmax gives as many
-  candidates as needed. This is the JSSP counterpart of decoding a heat-map from
-  the best solution: it is anchored to where the search has been, unlike
-  constructing from scratch.
-- *Unanchored samples from SLIM.* SLIM is trained to make good solutions by
-  sampling; its samples are diverse and often within a few percent of optimal
-  on small instances. Useful for the first jump or when every basin is
+- *Primary, anchored SLIM.* Keep the schedule of the current best solution up
+  to a time `t`, meaning all operations with head < t (a consistent partial
+  schedule). Then let SLIM sample completions of the rest. Varying `t` and the
+  sampling gives as many candidates as needed. SLIM's samples are much closer
+  to optimal than L2D's (L2D greedy is roughly 20 to 30 % above optimal on
+  Taillard), so the tolerance filter is rarely empty. This is the JSSP
+  counterpart of decoding a heat-map from the best solution, and it stays
+  anchored to where the search has been.
+- *Secondary, anchored L2D.* Same scheme, used as a cheap source of diversity
+  and as a fallback.
+- *Unanchored SLIM samples*, for the first jump or when every basin is
   exhausted.
 
-**Level 1, feature extractor (train a projection only).** The frozen L2S or
-TBGAT encoder runs on each stored solution's disjunctive graph and gives a
-per-operation embedding; a linear projection appends it to the raw element
-features. This is optional and is only worth it if the hand-built features in
-section 4 leave a gap. It costs one forward pass per new solution, which can be
-cached because solutions in the history never change.
+**Level 1: feature extractor (train a projection only).** The frozen TBGAT or
+L2S encoder runs on each stored solution's disjunctive graph and returns a
+per-operation embedding, which is appended to the raw features through a
+linear projection. Solutions never change once stored, so the embeddings are
+cached. Only worth doing if the hand-built features leave a gap.
 
-**Level 2, prior plus correction (train a small head).** A light head on top of
-the core's per-solution embedding re-weights L2D's dispatching probabilities
-during anchored recreate, so that the jump avoids orderings the search has
-already tried. This is the closest JSSP analogue to the trained heat-map and is
-only built if Level 0 jumps prove to be the bottleneck.
-
-The trained VRP `E2ENet` is not reused for JSSP at all: its decoder is an edge
-heat-map over customers and has no JSSP meaning.
+**Level 2: prior plus correction (train a small head).** A light head on the
+core's per-solution embedding re-weights SLIM's sampling probabilities during
+anchored recreate, steering away from orderings the search has already tried.
+This is the closest analogue of the trained heat-map, and is built only if
+Level 0 jumps turn out to be the bottleneck.
 
 ## 6. Training
 
 ### 6.1 What is trained
 
-| Part | Level 0 plan | Notes |
+| Part | Plan | Notes |
 |---|---|---|
-| Element-feature projection and positional embedding | trained | problem-specific input layer |
-| Move embedding table (12 rows) | trained | problem-specific |
-| GGCN, block transformer, node head, move scoring head | trained, from scratch **or** from the CVRP checkpoint (section 7) | core |
-| Jump module | frozen (L2D, SLIM) | no training |
+| Element-feature projection, positional embedding, global-feature projection | trained | problem-specific input layers |
+| Move embedding table and edge-type embedding `ez` (9 moves + jump each) | trained | problem-specific |
+| GGCN, block transformer, node head, move-scoring head | trained from scratch, or started from the CVRP checkpoint (E4) | the core |
+| Jump module | frozen (SLIM, L2D) | no training at Level 0 |
 
-This is the "only the core and small heads train" regime that makes the one to
-two hour proxy realistic.
+This is the "only the core and small heads train" regime that makes the one
+to two hour proxy of autoresearch section 8.2 realistic.
 
-### 6.2 Data, mirroring the VRP recipe
+### 6.2 Synthetic instance generator
 
-The VRP selection agents were trained from near-optimal solutions (HGS),
-perturbed to controlled gaps, with random improving moves building search
-graphs, and sub-graphs labelled with the node on the shortest path to the
-local optimum and the best next move. The JSSP version is the same recipe with
-the adapter swapped in:
+Taillard's generator: processing times uniform on 1 to 99, and an independent
+random permutation of the machines for each job. Implementing Taillard's own
+random-number generator (his 1993 paper gives it with the seeds) lets the
+generator reproduce the published instances exactly, which is a useful test of
+the generator. Training instances use new seeds. Training sizes are 10x10,
+15x10, 15x15, 20x10, 20x15 and 20x20, the sizes L2D, L2S and TBGAT train on.
+Generated once, stored outside git with a manifest (generator version, seeds,
+instance hashes; autoresearch section 8.1). A held-out label set uses
+different seeds. DMU-style instances (processing times 1 to 200, and the
+"two sets of machines" variants) are generated separately, to test
+generalisation rather than for training.
 
-1. **Instances.** Taillard-style random instances (processing times uniform
-   1 to 99, random machine orders), sizes 10x10, 15x10, 15x15, 20x10, 20x15,
-   20x20, the sizes L2D, L2S and TBGAT train on. Seeds recorded, generated
-   once, stored outside git with a manifest (autoresearch section 8.1).
-2. **Reference solutions.** OR-Tools CP-SAT with a time limit (optimal for
-   10x10 in seconds; near-optimal for 20x20 in minutes). This plays HGS's role.
-   CP-SAT is used offline to make labels only, never inside a COAgents run,
-   which keeps the "no full calls to a classical solver" rule.
-3. **Search graphs.** From each reference solution, perturb with random N5
-   kicks to a target gap (1, 3, 5, 10, 20 %), then expand a search graph by
-   applying the 12 moves from random nodes. For every node, run each move once
-   to know its outcome; the label "best next move" is the move that reaches the
-   lowest makespan, and "on the path" is computed from distances to the basin's
-   local optimum exactly as in `model.py:118-128`.
-4. **Volume.** Each move is milliseconds at 20x20, so a few hundred thousand
-   labelled sub-graphs is CPU-hours, not days. Fir CPU allocation is enough.
+### 6.3 Labels, mirroring the VRP recipe
 
-This depends on the training pipeline the autoresearch design lists as a
-prerequisite (section 8.1): there is no training script in the repository
-today, for VRP either. The JSSP data generator should be written against the
-adapter interface so that the same code later regenerates VRP data.
+The VRP selection agents were trained on search graphs grown from perturbed
+near-optimal solutions. Each sub-graph has one label set: the solutions on the
+shortest path to the basin's local optimum (`g_dst`, `model.py:118-128`), and
+the move taken on that path. The JSSP data follows the same recipe, with these
+changes:
 
-### 6.3 Losses and budget
+1. **Start states from three sources**, so training matches what the agent
+   sees at run time:
+   - reference solutions from OR-Tools CP-SAT, perturbed by random kicks to a
+     target gap of 1, 3, 5, 10 or 20 %. CP-SAT is used offline only, to seed
+     start states, never inside a COAgents run;
+   - FDD/MWKR initial solutions;
+   - post-jump solutions from the Level 0 proposer.
+2. **Search graphs.** From each start, expand by applying moves from random
+   nodes, recording each move's outcome and wall time.
+3. **Node label.** As on VRP: on the shortest path to the basin's best
+   solution.
+4. **Move label.** Multi-hot over the moves that reach the best outcome within
+   a tolerance, with outcome measured as improvement per unit of time. A
+   one-hot "best move" is ill-defined under ties, and without the time
+   normalisation the expensive moves (2, 4, 8) would always win.
+5. **Volume.** Moves take milliseconds to a second at 20x20, so a few hundred
+   thousand labelled sub-graphs cost CPU-hours on Fir, not days.
 
-Same class-rebalanced BCE losses as the moves model. Proxy budget: one to two
-GPU-hours on 10x10 and 15x15, matching autoresearch section 8.2; full budget
-afterwards only for the configuration that goes into a paper.
+This depends on the training pipeline that the autoresearch design lists as a
+prerequisite (section 8.1); there is no training script in the repository
+today, for VRP either. The generator should be written against the adapter
+interface, so the same code later regenerates VRP data.
 
-### 6.4 An alternative to labels: self-labelling on search outcomes
+Losses are the class-rebalanced BCE of the moves model. The proxy budget is
+one to two GPU-hours on 15x15 and 20x15, since 10x10 is close to solved by
+everything. The full budget is spent only on the configuration that goes into
+a paper.
 
-If CP-SAT labels for large sizes are too slow, use SLIM's idea on our own
-loop: run COAgents with sampling instead of argmax for node and move, keep the
-trajectory that reached the lowest makespan within the budget, and train the
-heads to imitate its choices. No reference solver needed, and it trains on the
-same distribution the agent sees at test time. Worth trying after the
-supervised version works, not before.
+### 6.4 Later alternative: self-improvement on search outcomes
+
+Following SLIM and Pirnay and Grimm: run COAgents with sampled node and move
+choices, keep the trajectory that reached the lowest makespan within the
+budget, and train the heads to imitate it. The data then comes from the same
+distribution the agent meets at test time. Worth trying once the supervised
+version works.
 
 ## 7. Experiments
 
 **E1. Interface refactor, VRP unchanged.** Adapter interface plus VRP adapter;
-trajectory-equivalence test passes on the autoresearch validation tier.
+trajectory-equivalence test passes. Then cost normalisation and the generic warm
+start as a separate class B change, evaluated on VRP.
 
-**E2. JSSP loop with random agents.** JSSP adapter, Level 0 jump, uniform
-random node and move choice. Checks the plumbing and gives the floor. Compare
-with each single move run as a plain local search, and with a short tabu
-search, at the same time budget.
+**E2. JSSP loop without learning.** JSSP adapter, Level 0 jump, and node and
+move choice by uniform random, adaptive roulette and a bandit; each move also
+run alone as the only operator. Gives the floor, tunes the loop thresholds, and
+measures the spread between moves (section 4.3). Property tests for move
+feasibility run here.
 
-**E3. Trained selection heads.** Train from scratch on the proxy data. Must
-beat E2 at equal budget (success criterion 2).
+**E3. Trained selection heads from scratch.** Must beat every E2 controller
+at equal wall time on held-out instances (success criterion 2). Log how often
+the decoder's fallback ladder fires: a model that silently falls back is a
+random agent.
 
-**E4. Transfer.** Same as E3 but start the core from the released CVRP
-checkpoint, in three variants: core frozen (train only input projections and
-move embeddings), core fine-tuned, from scratch. Report quality against
-training compute. This is the experiment that tests invariant 1 most directly.
+**E4. Transfer from VRP.** Same data, same compute, and the same 9-move vocabulary in all
+arms. Only the starting point of the core and what is trained differ:
 
-**E5. Benchmarks.** Taillard (80 instances, 15x15 to 100x20), DMU (80), ABZ
-and ORB for small sizes. Baselines: L2S and TBGAT at 500, 1000, 2000 and 5000
-steps (their reported settings), NeuroLS, SLIM with sampling, L2D greedy,
-CP-SAT with a time limit, a tabu search. Report gap to the best known upper
-bound and wall time on the same hardware, as in autoresearch section 7.
+| Arm | Core init | Core trained? |
+|---|---|---|
+| a | CVRP checkpoint | frozen |
+| b | random | frozen |
+| c | CVRP checkpoint | fine-tuned |
+| d | random | trained (= E3) |
+| e | VRPTW checkpoint | fine-tuned |
 
-**E6 (if needed). Level 1 and Level 2 problem modules.**
+Arm b is the essential control. Without it, a good result for arm a could just
+mean that the input layers and move tables are enough on their own. Learning
+curves are reported against compute, with at least two training seeds per
+arm, and judged by search performance rather than training loss. The CVRP
+checkpoint embodies a week of training and arm d gets a proxy budget, so
+arm c is compared with arm d at several budgets, not just one.
+
+**E5. Benchmarks.** Taillard (80 instances, 15x15 to 100x20) as the main set,
+then DMU (80), with ABZ and ORB at small sizes. Stopping is on wall time only.
+
+Baselines:
+- learned: L2S and TBGAT at their published step counts *and* at equal wall
+  time, NeuroLS, SLIM with sampling, L2D greedy;
+- classical: an N7 tabu search (Zhang et al. 2008) or TS/PR (Peng et al.
+  2015), and CP-SAT at equal wall time.
+
+One COAgents step is a full local-search pass, while one L2S step is a single
+swap, so step counts are not comparable. Wall time on the same hardware is the
+comparison that counts. Gaps are reported against the best known upper
+bounds.
+
+**E6 (if needed).** Level 1 and Level 2 problem modules.
 
 ## 8. Risks
 
-- **Large instances.** 100x20 is 2000 elements per solution; with 96 solutions
-  per basin the memory issues already documented for large-N VRP appear. Start
-  at up to 20x20 and let the memory work land first.
-- **Python move speed.** VRP leans on PyVRP's C++ operators. JSSP moves on the
-  critical path need incremental head and tail updates to be fast; a pure
-  Python version may make COAgents look slow against L2S's GPU evaluator.
-  Numba or a vectorised NumPy evaluator is likely needed for moves 0 to 4.
-- **The heads learn only "which neighbourhood is good here".** On JSSP, N5 or N7
-  may dominate everywhere, and then a learned move agent has little to learn.
-  E2 will show the spread between moves; if one move always wins, add moves
-  with different character (6, 7, 9) rather than more critical-path variants.
-- **Licences of the frozen models** (section 2, decision D3).
-- **Baseline fairness.** L2S and TBGAT report results by step counts on a GPU
-  with batched evaluation; compare at equal wall time too.
+- **Large instances.** 100x20 is 2000 elements per solution and 96 solutions
+  per basin. The large-N memory work has to land first; until then, results
+  cover up to 20x20 and the Taillard sizes that fit.
+- **Move speed.** VRP relies on PyVRP's C++ operators. Pure Python
+  critical-path moves would make COAgents look slow next to L2S's batched GPU
+  evaluator. The evaluator for moves 0 to 3 needs Numba or vectorised NumPy.
+- **Little to learn.** If one move dominates everywhere, a learned move agent
+  has nothing to choose. E2 checks this before any training cost is spent.
+- **Licences** of the frozen models (D3).
+- **Strong classical baselines.** Tabu search with N7 or path relinking is very
+  strong on Taillard. Claims should be about learned control of search and
+  about transfer, not about beating the best metaheuristics outright.
 
 ## 9. Decisions for Mahdi
 
 - **D1. JSSP or FJSP first.** JSSP has the stronger baselines, public weights
-  and well-known bounds, so it is the cleaner portability check. FJSP is more
-  relevant industrially and MIStar is the most similar published idea, but it
-  has no public code. Proposed: JSSP first, FJSP later as an extension of the
-  same adapter (one more decision per operation: the machine).
-- **D2. How far into the problem module.** Proposed: Level 0 only (frozen L2D
-  and SLIM, nothing trained) until E3 shows whether the jump or the selection
-  is the bottleneck.
+  and well-known bounds, so it is the cleaner portability check. FJSP matters
+  more industrially, and MIStar, the closest published idea, works on FJSP but
+  has no public code. Proposed: JSSP first, then FJSP as an extension of the
+  same adapter (each operation also gets a machine choice).
+- **D2. How far into the problem module.** Proposed: Level 0 only, with frozen
+  SLIM and L2D and nothing trained, until E3 shows whether the jump or the
+  selection is the bottleneck.
 - **D3. Unlicensed weights.** Proposed: use L2D, L2S, TBGAT and SLIM weights in
-  research runs, never commit or redistribute them, and contact the authors (or
-  retrain L2D, which is cheap) before publishing anything that depends on them.
-- **D4. Order relative to the autoresearch loop.** Proposed: the adapter
-  refactor (E1) is shared with the autoresearch portability check, so build it
-  first; the JSSP adapter (E2) then serves both.
+  research runs and never commit or redistribute them. Before publishing
+  anything that depends on them, contact the authors or retrain (L2D is cheap
+  to retrain).
+- **D4. Order relative to the autoresearch loop.** Proposed: build the adapter
+  refactor (E1) first, since the autoresearch portability check needs it too.
+  The JSSP adapter (E2) then serves both.
+
+## Review log
+
+An independent review of the first draft (2026-12-13) judged it "sound with
+fixes". Its main points are folded into this version:
+- the nested and plateau-prone move set was replaced by moves of distinct
+  character, with tie and uphill rules;
+- the feasibility claim was corrected;
+- the core leaks were listed (cost scale, `ez`, `u` slots, jump interface,
+  stopping rule);
+- E4 gained a frozen random-core control;
+- labels became multi-hot and time-normalised;
+- SLIM became the primary proposer;
+- classical tabu baselines were added.
 
 ## References
 
-Adams, Balas, Zawack 1988 (shifting bottleneck). Balas, Vazacopoulos 1998 (N6).
-Corsini et al., Self-labeling the job shop scheduling problem, NeurIPS 2024,
-arXiv 2401.11849. Falkner et al., Learning to control local search for
+Adams, Balas, Zawack 1988 (shifting bottleneck). Balas, Vazacopoulos 1998
+(N6). Carlier 1982 (one-machine problem). Corsini et al., Self-labeling the job
+shop scheduling problem, NeurIPS 2024, arXiv 2401.11849. Dauzère-Pérès,
+Lasserre 1993 (delayed precedences in shifting bottleneck). Dell'Amico,
+Trubian 1993 (N4). Falkner et al., Learning to control local search for
 combinatorial optimization, ECML-PKDD 2022 (NeuroLS). van Laarhoven, Aarts,
-Lenstra 1992 (N1). Nowicki, Smutnicki 1996 (N5, TSAB). Reijnen et al., Job shop
-scheduling benchmark: environments and instances for learning and non-learning
-methods, 2023. Taillard 1993 (benchmarks). Wang et al., Learning
-memory-enhanced improvement heuristics for flexible job shop scheduling,
-NeurIPS 2025, arXiv 2603.02846 (MIStar). Wang et al., Flexible job shop
-scheduling via dual attention network-based RL, IEEE TNNLS 2023 (DANIEL).
-Zhang et al., Learning to dispatch for job shop scheduling via deep RL, NeurIPS
-2020 (L2D). Zhang et al., Deep RL guided improvement heuristic for job shop
-scheduling, ICLR 2024, arXiv 2211.10936 (L2S). Zhang et al., Learning
-topological representations with bidirectional graph attention network for
-solving JSSP, UAI 2024, arXiv 2402.17606 (TBGAT). Zhang, Li, Guan, Rao 2007
-(N7).
+Lenstra 1992 (N1). Nowicki, Smutnicki 1996 (TSAB, N5) and 2005 (i-TSAB). Peng,
+Lü, Cheng 2015 (TS/PR). Pirnay, Grimm 2024 (self-improvement for neural CO).
+Reijnen et al. 2023 (JSSP benchmark suite). Taillard 1993 (benchmarks). Tassel
+et al. 2021 (RL environment for JSSP). Wang et al., NeurIPS 2025, arXiv
+2603.02846 (MIStar). Wang et al., IEEE TNNLS 2023 (DANIEL). Zhang et al.,
+NeurIPS 2020 (L2D). Zhang et al., ICLR 2024, arXiv 2211.10936 (L2S). Zhang et
+al., UAI 2024, arXiv 2402.17606 (TBGAT). Zhang, Li, Guan, Rao 2007 (N7) and
+Zhang et al. 2008 (tabu search with N7).
