@@ -93,9 +93,10 @@ class MaskedBlockTransformer(th.nn.Module) :
         if self.basin_mean_shortcut and not self.training and self.attention_is_uniform() :
             vi = th.bmm(v.view(-1, self.nheads, v.size(-1) // self.nheads).transpose(0, 1), self.V)  # H x (S*l) x F
             vi = vi.view(self.nheads, -1, l, vi.size(-1)).permute(1, 2, 0, 3)                          # S x l x H x F
-            block_indices = th.repeat_interleave(th.arange(len(n), dtype=th.long, device=n.device), n)
+            # n may be a host tensor while v is on a GPU: the index and divisor go to v's device
+            block_indices = th.repeat_interleave(th.arange(len(n), dtype=th.long, device=n.device), n).to(vi.device)
             sums = th.zeros((len(n),) + tuple(vi.shape[1:]), dtype=vi.dtype, device=vi.device).index_add_(0, block_indices, vi)
-            vo = (sums / n.to(vi.dtype).view(-1, 1, 1, 1))[block_indices].reshape(-1, v.size(-1))
+            vo = (sums / n.to(device=vi.device, dtype=vi.dtype).view(-1, 1, 1, 1))[block_indices].reshape(-1, v.size(-1))
             return self.bn_node_v(apply_rowwise(self.F, vo, l))
 
         # Construct global embedding z using simple multi-heads attention
