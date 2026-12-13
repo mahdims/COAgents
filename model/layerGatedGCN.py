@@ -126,7 +126,7 @@ class GatedGCNLayer(th.nn.Module) :
         h_z_sol = h_z.view(-1, l, h_z.shape[-1])
         # At inference the edges are added in slices (same order), so the gathered messages
         # exist for about a thousand node rows at a time
-        edges = e.shape[0] if self.training else rowwise_rows(l, h_z.device) // l
+        edges = max(1, e.shape[0]) if self.training else rowwise_rows(l, h_z.device) // l
         for start in range(0, e.shape[0], edges) :
             es = e[start : start + edges]
             h_z_new.index_add_(0, es[:, 0], (h_z_sol[es[:, 1]] * etag_ji[start : start + edges].unsqueeze(1)).view(-1, l * h_z.shape[-1]))
