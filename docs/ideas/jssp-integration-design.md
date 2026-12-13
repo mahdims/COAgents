@@ -81,7 +81,7 @@ code its first implementation. Places where routing leaks into the core:
 |---|---|---|
 | Size constants | `VRP_MAX_*`, `PARAM_NEDGES_TYPE = 19` in `model/datastructures.py` | read from the adapter |
 | Problem-specific global features | `u[1..3]` = routes, customers, capacity over demand (`historyHH.py:36-43`) | move to an adapter-defined block; the core keeps only generic slots |
-| Raw cost scale | `u[0]` is the raw cost; `u[5..6]` are raw sums and squared differences. Makespans are about 100 times CVRP costs | normalise in the core, by the cost of the basin's root or a per-instance lower bound. Transfer cannot work without this |
+| Raw cost scale | `u[0]` is the raw cost; `u[5..6]` are raw sums and squared differences. Makespans are about 100 times CVRP costs | normalise the model's input features in the core by one per-instance scale (`cost_scale`, for JSSP the lower bound `max(max job length, max machine load)`), the same for every basin. Raw cost stays in its own field and remains the comparison key for the search (`get_cost`, the best-value checks in `HyperHeuristic.py`), so a normalised feature can never decide which schedule is best. Transfer cannot work without this normalisation |
 | Two per-problem move tables | the move head's embedding table, **and** the edge-type embedding `ez` used by the GGCN. The jump is edge type `PARAM_NEDGES_TYPE` | both are sized `n_moves + 1` and both are problem-specific layers |
 | Element alignment | the backbone assumes element `i` is the same object across all solutions (customer `i`) | holds for JSSP (operation `i`); state it as part of the contract |
 | Solution storage | `t` is a depot-delimited route sequence rebuilt by `get_solution` | adapter `encode` / `decode` |
