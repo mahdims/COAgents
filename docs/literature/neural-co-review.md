@@ -26,7 +26,7 @@ name of its local PDF. Search the CSV with `grep -i <keyword>` or filter on the
 **Selection.** Kept: landmark papers (high citation counts), papers at the venues
 above, the independent evaluations and benchmarks, and a targeted pass over learned
 operator selection, learned LNS and hyper-heuristics. Dropped: off-topic entries,
-duplicates, and application papers in non-CO venues. The index holds 271 papers: 57
+duplicates, and application papers in non-CO venues. The index holds 270 papers: 56
 constructive, 36 MILP, 28 learning-to-search, 25 multi-task and generalization, 21
 sampling and unsupervised, 20 heatmap, 17 LLM program search, 17 evaluations and
 benchmarks, and smaller groups.
@@ -37,27 +37,38 @@ benchmarks, and smaller groups.
   the extracted text.
 - Each code link was checked to exist on GitHub. Links come from the community list
   or from the paper body. Links that point to a baseline's repository were removed.
-- 19 papers have no local copy; most are OpenReview-only, and OpenReview refuses
-  scripted downloads. The index marks them `none` and links the venue page.
-- Three 2026 entries (UECO, CORectifier, NLD4CO) are taken from the community list
-  and their OpenReview pages; their PDFs were not read.
+- 18 papers have no local copy; most are OpenReview-only, and OpenReview refuses
+  scripted downloads. The index marks them `none` and links the venue page or a
+  Semantic Scholar record.
+- Years are the year of the venue, not of the first preprint.
 
-**Depth.** With about 270 papers, most entries were read at abstract level. The
-independent evaluations in Section 4 were read in more depth: abstract, findings and
-conclusions. Statements in the form "X beats Y" are the authors' own claims unless
-Section 4 is cited. Where a claim depends on the compute budget, the text says so.
+**Depth.** The `read` column of the index records the depth per paper. Counts:
+
+- 209 papers were read at abstract level;
+- 2 were read for findings and conclusions: FrontierCO and the 2026 routing survey;
+- 17 are known by title and venue only, because they have no PDF or no usable
+  extracted abstract;
+- 42 come from the large-N review, which gives its own depth tags.
+
+Section 4 relies on the full abstracts of the evaluation papers plus the findings of
+the two papers above. Statements in the form "X beats Y" are the authors' own claims
+unless Section 4 is cited. Where a claim depends on the compute budget, the text says
+so.
 
 ## 2. Short answer
 
-1. **On standard synthetic benchmarks, learned solvers are close to the best
-   classical heuristics for small and medium instances.** This holds for uniform TSP
-   and CVRP up to about 1,000 nodes. In this setting several neural methods report
-   gaps well under 1% to LKH-3 or HGS.
-   - Constructive models with heavy decoders or test-time search: LEHD, BQ-NCO,
-     SIL, EAS, SGBS, COMPASS, PolyNet.
-   - Learned improvement and LNS methods: NeuOpt, NDS, LRBS.
-   - NDS reports beating HGS and SISRs on its CVRP benchmarks at matched wall-clock
-     time.
+1. **On standard synthetic benchmarks, authors report learned solvers close to the
+   best classical heuristics for small and medium instances.** Three examples:
+   - LEHD (NeurIPS 2023) reports near-optimal solutions for uniform TSP and CVRP up
+     to 1,000 nodes. FrontierCO quotes its gap as 0.72% on the standard TSP test
+     set.
+   - NDS (TMLR 2025) reports beating SISRs and HGS on its CVRP benchmarks at
+     similar wall-clock time.
+   - NeuOpt (NeurIPS 2023) notes that neural solvers have closed the gap to, or
+     surpassed, some hand-crafted solvers.
+
+   These are authors' results on uniform random instances drawn from the training
+   distribution.
 2. **Independent evaluations do not support "neural solvers beat classical solvers"
    in general.** On real-world structure, distribution shift and very large
    instances, every independent study read here finds learned solvers behind the
@@ -68,7 +79,7 @@ Section 4 is cited. Where a claim depends on the compute budget, the text says s
    - The 2026 neural routing survey finds that models trained on uniform data can
      lose to nearest-neighbour and random-insertion heuristics on diverse benchmark
      instances.
-   - Older audits reach the same conclusion: Liu et al. 2022 on TSP, Böther et al.
+   - Older audits reach the same conclusion: Liu et al. 2023 on TSP, Böther et al.
      2022 on MIS tree search, and Angelini & Ricci-Tersenghi 2023 on
      physics-inspired GNNs.
 3. **The search procedure often carries more weight than the learned part.**
@@ -135,13 +146,13 @@ Section 4 is cited. Where a claim depends on the compute budget, the text says s
    - Preference optimization: BOPO and PO, ICML 2025.
    - Self-labelling for job-shop scheduling (Corsini et al. NeurIPS 2024).
 3. **Richer decoding actions.**
-   - Insertion instead of appending (L2I, NeurIPS 2025).
+   - Insertion instead of appending (Learning to Insert, NeurIPS 2025).
    - Parallel multi-agent decoding (PARCO, NeurIPS 2025).
    - Explicit one-step consequence features (LINC, NeurIPS 2026).
 
 **Scheduling.** Constructive dispatching policies over disjunctive graphs lead here.
 L2D (Zhang et al. NeurIPS 2020) is the most cited; later work includes the improvement
-method L2S (ICLR 2023), self-labelling, ReSched (ICLR 2026) and multi-objective FJSP
+method L2S (ICLR 2024), self-labelling, ReSched (ICLR 2026) and multi-objective FJSP
 (ICLR 2026).
 
 ### 3.2 Test-time search, adaptation and memory (`TTS`)
@@ -220,8 +231,8 @@ complete solutions.
     a guided penalty.
 - **Learned destroy and repair.**
   - NLNS (Hottung & Tierney ECAI 2020).
-  - L2I (Lu et al. ICLR 2020) selects improvement operators with RL. It reported
-    beating LKH-3 on CVRP-100 at long run times.
+  - L2I (Lu et al. ICLR 2020) selects improvement and perturbation operators for
+    CVRP with RL.
   - LRBS and NDS (2024-2025) learn ruin and rebuild. NDS reports beating HGS and
     SISRs at matched wall-clock time on its CVRP sets.
   - DRHG (AAAI 2025) uses hypergraphs for destroy-and-repair.
@@ -245,12 +256,17 @@ complete solutions.
   closed loop where search results retrain the model, covered in the large-N
   review.
 
-**What the evidence says.** Learned improvement methods are usually more robust to
-distribution and size shift than pure constructors, because the search corrects bad
-moves. They are also slower per solution. Their gains are clearest when they control
-an existing strong algorithm rather than replace it. The 2026 routing survey adds a
-caveat: improvement-based neural solvers use simpler search frameworks than HGS or
-LKH, which by itself limits their final quality.
+**What the evidence says.** The 2026 routing survey benchmarks improvement-based and
+constructive routing solvers under one pipeline and makes two points:
+
+- Within the same algorithmic framework, the learned rules beat their handcrafted
+  counterparts.
+- The frameworks of current improvement-based neural solvers are simpler than those
+  of advanced heuristics such as HGS, which by itself may limit their final quality.
+
+The strongest results in this section come from methods that guide a state-of-the-art
+algorithm rather than replace it: NeuroLKH, L2Seg and RFTHGS. NDS is the exception,
+an end-to-end learned ruin-and-rebuild method reporting HGS-level results.
 
 ### 3.6 Decomposition and large-scale solving (`DEC`)
 
@@ -261,7 +277,7 @@ Large instances (10k to 100k+ nodes) are handled almost entirely by decompositio
 - H-TSP (AAAI 2023) and GLOP (AAAI 2024) are hierarchical partition-then-construct
   methods.
 - UDC (NeurIPS 2024) is a unified divide-and-conquer framework.
-- SIL and L2R (2025) use local kNN candidate sets with heavy decoders. L2R reports
+- SIL (ICLR 2025) and L2R (KDD 2026) use local kNN candidate sets with heavy decoders. L2R reports
   beating HGS on CVRP 50k and 100k with greedy decoding and a large speed-up.
 
 Details and memory trade-offs are in the large-N review. FrontierCO is a sobering
@@ -321,8 +337,9 @@ This is the most active routing sub-area in 2025-2026 by paper count.
 This is the most mature and most "OR-accepted" family. The learned component makes a
 decision inside branch-and-bound, so the solver's exactness is preserved.
 
+- **Node selection.** He et al. NeurIPS 2014 learn the node search order by
+  imitation.
 - **Branching.**
-  - Learning to search in B&B: He et al. NeurIPS 2014.
   - Learning to branch: Balcan et al. ICML 2018.
   - GCNN imitation of strong branching: Gasse et al. NeurIPS 2019, the most
     influential paper here.
@@ -372,7 +389,7 @@ evolutionary or tree-search loop keeps the best programs.
 - EvoTune (2025) and RFTHGS (ICLR 2026) fine-tune the model during the search.
 - Platforms: LLM4AD.
 - Benchmarks: CO-Bench (36 problems).
-- Survey: Liu et al. ACM Computing Surveys 2025.
+- Survey: Liu et al., ACM Computing Surveys.
 
 **LLMs as solvers or modellers.**
 
@@ -397,7 +414,7 @@ evidence for "where the field stands", and they agree with each other.
 
 | Study | Scope | Main finding |
 |---|---|---|
-| Liu et al. 2022 (IEEE CIM) | NCO vs classical solvers on TSP: effectiveness, efficiency, stability, scalability, generalization | Neural solvers fall short in nearly all aspects; possible advantage only in time and energy on small instances with ample training data |
+| Liu et al. 2023 (IEEE CIM) | NCO vs classical solvers on TSP: effectiveness, efficiency, stability, scalability, generalization | Neural solvers fall short in nearly all aspects; possible advantage only in time and energy on small instances with ample training data |
 | Böther et al. 2022 (ICLR) | MIS: guided tree search and other learned solvers vs KaMIS | The GCN in Li et al.'s tree search can be replaced by random values; results not reproducible; classical solvers often faster at similar quality |
 | Angelini & Ricci-Tersenghi 2023 (Nature MI) | PI-GNN on MIS and max-cut | A near-linear greedy algorithm finds much better MIS solutions than the GNN |
 | Xia et al. 2024 (ICML, position) | Heatmap + MCTS for large TSP | A simple non-learned heatmap beats learned heatmaps; the paradigm is inferior to LKH-3 |
@@ -421,11 +438,11 @@ evidence for "where the field stands", and they agree with each other.
 
 ## 5. Where the academic community stands
 
-**Venues and volume.** The work is concentrated at NeurIPS, ICLR and ICML (170 of the
-271 indexed papers). AAAI, IJCAI, KDD and TMLR follow. OR journals (EJOR, Computers &
+**Venues and volume.** The work is concentrated at NeurIPS, ICLR and ICML (177 of the
+270 indexed papers). AAAI, IJCAI, KDD and TMLR follow. OR journals (EJOR, Computers &
 OR, INFORMS JoC, Transportation Science, Mathematical Programming) carry the MILP
 surveys, the solver baselines and a growing share of applied routing. Papers per year
-in the index rise from about 20 in 2022 to about 40-65 per year in 2023-2026. The
+in the index rise from about 20 in 2022 to about 40-70 per year in 2023-2026. The
 index is selective, so these counts understate the field.
 
 **Groups and shared code.** Much of the routing work comes from a few groups that
