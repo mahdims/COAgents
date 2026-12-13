@@ -407,7 +407,7 @@ class HyperHeuristic(Algorithm):
             # Sum all these terms over all entries (i,j).
             # The generalized Hellinger distance will be the square root of the resulting sum.
             # The heat-maps are scored a few solutions at a time and only the most distant one is kept.
-            # Each distance is computed exactly as for the full set, so the choice does not depend on the chunk size.
+            # The distance formula is the one used for the full set, applied per chunk.
             chunk = heatmap_chunk_size(self.history.NUMBER_NODES, len(self.history))
             best_distance = None ; prediction = None
             for start in range(0, n_solutions, chunk) :
