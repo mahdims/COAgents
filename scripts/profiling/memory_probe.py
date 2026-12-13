@@ -353,11 +353,20 @@ def cmd_check(args) :
         d_mm = hellinger_matmul(full, refs)
         (k, heat, d_chunk) = jump_chunked_hellinger(modelE2E, sample, refs, device, chunk=args.chunk)
         k_stock = int(np.argmax(d_stock))
+        # What the stock rule responds to: compare with a boolean NOT of the references
+        # and with the total mass of each heat-map.
+        (ref, _, w_k) = hellinger_weights(refs)
+        d_bool = np.dot(np.sqrt(((1. - np.sqrt(full)) @ ref.T.astype(np.float32))
+                                + ((1. - np.sqrt(1. - full)) @ (1 - ref).T.astype(np.float32))), w_k)
+        mass = (1. - np.sqrt(1. - full)).sum(axis=1)
         rec = {"file": path.basename(fname), "S": int(sample.n.sum()), "B": int(len(sample.n)),
                "row_maxdiff": float(np.abs(one - full[row]).max()),
                "row_same_routes": decode(one, N) == decode(full[row], N),
                "hellinger_matmul_relerr": float(np.abs(d_mm - d_stock).max() / np.abs(d_stock).max()),
                "hellinger_matmul_same_pick": int(np.argmax(d_mm)) == k_stock,
+               "stock_pick_in_active_basin": k_stock >= local_area,
+               "stock_pick_is_max_mass": k_stock == int(np.argmax(mass)),
+               "boolean_not_same_pick": k_stock == int(np.argmax(d_bool)),
                "chunk_same_pick": k == k_stock,
                "chunk_maxdiff": float(np.abs(heat - full[k]).max()),
                "chunk_same_routes": decode(heat, N) == decode(full[k_stock], N)}
