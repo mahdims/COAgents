@@ -2,11 +2,11 @@
 # Per-stage inference profile on one GPU (see scripts/profiling/profile_inference.py).
 # Submit:   sbatch scripts/fir/profile_inference.sbatch
 # Override: sbatch --export=ALL,DATA=MVMoE_data_50,N=10,EXTRA="--no-bks" scripts/fir/profile_inference.sbatch
-#SBATCH --account=def-reiwalt1_gpu
+#SBATCH --account=def-reiwalt1
 #SBATCH --job-name=coagents-profile
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=16G
+#SBATCH --mem=8G
 #SBATCH --time=01:00:00
 #SBATCH --output=%x_%j.out
 
