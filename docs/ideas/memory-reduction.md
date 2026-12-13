@@ -11,11 +11,13 @@ code, and measurements made with
 1. **The N^2 memory is real, but almost all of it is avoidable without touching the
    method.** The jump model builds two N x N attention maps per layer and an N x N x 8
    decoder tensor for **every** solution in the history. In the `simple` and beam jumps one
-   heat-map is used. Running the per-solution part (DACT encoder and decoder) on that one
-   solution gives the same heat-map (max difference 2.4e-6, identical decoded routes on 48
-   of 48 recorded jumps) and cuts the peak of that call from 3.2 GB to 0.64 GB at N = 101
+   heat-map is used, and those were 41 of the 48 jump-model calls in a traced run. Running
+   the per-solution part (DACT encoder and decoder) on that one solution gives the same
+   heat-map (max difference 2.4e-6, identical decoded routes on 48 of 48 recorded calls) and cuts the peak of that call from 3.2 GB to 0.64 GB at N = 101
    with 700 stored solutions. The saving grows with N^2: at N = 1001 the stock call would
-   need tens of GB, the restricted one was measured at 0.9 GB (100 solutions).
+   need tens of GB, the restricted one was measured at 0.9 GB (100 solutions). The other 7
+   calls (Hellinger jumps) need all heat-maps as candidates; computing them one at a time
+   gives the same pick and was measured at 1.1 GB for the same size.
 2. **The Hellinger jump has a second, host-side blow-up** that the paper and the review do
    not list: a NumPy broadcast of size S x B x N^2 (0.93 GB at N = 101, S = 700; about
    32 GB at N = 1000 with a realistic history). Written as two matrix products it needs
@@ -34,8 +36,8 @@ code, and measurements made with
    history sizes: 16 x 239^2 x 4 B = 3.7 MB per layer.
 
 Recommended order: A1 to A4 (exact, no retraining), then B1/B2 (active basin only,
-needs an A/B on quality), then C1 (compact history records) if N of 1000 or more is the
-goal. Details and ranking are in Section 6.
+needs an A/B on quality). The literature ideas (Section 5) come after a run at N of 1000
+or more shows what is left. Details and ranking are in Section 6.
 
 ## 2. What dominates memory now
 
@@ -47,13 +49,16 @@ goal. Details and ranking are in Section 6.
   added on top of the loaded models. On a GPU the same tensors live in device memory; the
   allocator differs, so treat the figures as accurate to tens of percent, not exact.
 - **Real history size:** one 1000-iteration solve of `MVMoE_data/instance_0` (N = 101) with
-  early stopping off, logging basins and solutions at every network call.
+  early stopping off, logging basins and solutions at every network call. One instance and
+  one seed: the history shape should be confirmed on a few more before it is relied on.
 - **Equivalence:** the 48 history samples seen by the jump model in that run were saved
   and replayed through the stock and the modified inference.
+- Timings are single-threaded. The baseline is a lifetime peak, so the added-MB figures
+  are biased slightly low; the slopes are not affected.
 - Not measured: GPU device memory, training memory (no training code in the repo), and
   real runs above N = 101 (no larger dataset or checkpoint).
 
-### 2.2 Real history size (N = 101, 1000 iterations, 48 jumps)
+### 2.2 Real history size (N = 101, 1000 iterations, 43 jumps)
 
 | Quantity | Value |
 |---|---|
@@ -63,6 +68,7 @@ goal. Details and ranking are in Section 6.
 | Active basin when a jump fires | mean 23, max 43 (cap 96 never reached) |
 | Active basin as seen by the move model (PSG2) | mean 7, max 23 |
 | Move-model calls / jump-model calls | 957 / 48 |
+| Jump-model calls by use | 34 beam steps and 2 simple jumps (one heat-map used); 5 failed beam steps (one heat-map used, result discarded); 7 Hellinger jumps (all heat-maps are candidates) |
 | Time in move-model calls / jump-model calls | 351 s / 46 s of 411 s |
 | Peak process memory | 2.4 GB |
 
@@ -95,7 +101,8 @@ Hellinger selection on the host (NumPy), B = 32 references:
 
 Time for the jump call at N = 101, S = 700: stock 5.6 s, one row 2.2 s, chunked 5.5 s.
 The chunked column used 16 solutions per chunk; at large N the chunk should be 1 or 2
-(the N = 1001 figures are dominated by 16 simultaneous N^2 blocks).
+(the N = 1001 figures are dominated by 16 simultaneous N^2 blocks). With one solution per
+chunk, N = 1001 and S = 100 took 1075 MB and 22 s instead of 6151 MB and 33 s.
 
 ### 2.4 The terms, with measured rates
 
@@ -112,7 +119,8 @@ Three corrections to the review's Section 2 table:
 - The decoder peak is about 9x the `compatibility` tensor alone, because the value MLP
   expands 8 channels to 32 twice while the input is still alive.
 - "Only one output row is used" holds for `simple` jumps and the beam step. In `hellinger`
-  mode (third jump onwards) all S heat-maps are candidates.
+  mode (third jump onwards, when the beam step is not yet active or fails) all S
+  heat-maps are candidates.
 - The history is much smaller in practice than S = 700 (Section 2.2), so at N = 101 the
   stock code peaks near 1 GB per jump call, consistent with the 2.4 GB process peak.
 
@@ -121,15 +129,15 @@ Three corrections to the review's Section 2 table:
 | Call | Stock | After A1 to A4 | After B1/B2 as well (active basin only, 40 solutions) |
 |---|---|---|---|
 | Jump model, simple / beam | 60 to 90 GB | about 2 GB (240 x 7.4 MB, plus 0.3 GB for one heat-map) | about 0.6 GB |
-| Jump model, Hellinger | 60 to 90 GB, plus 32 GB host for the broadcast | about 2.5 GB with chunks of 1 or 2 | about 0.6 GB |
+| Jump model, Hellinger | 60 to 90 GB, plus 32 GB host for the broadcast | about 2.5 GB with one solution per chunk | about 0.6 GB |
 | Move model, every iteration | about 1.6 GB | about 1.6 GB | about 0.1 to 0.3 GB |
 
 These are extrapolations from the per-solution rates in Section 2.4, not runs.
 
 ## 3. Tier A: exact fixes, no retraining, no change to the method
 
-These change how the same numbers are computed. Each was checked against the stock code
-on the 48 recorded jumps.
+These change how the same numbers are computed. A1 to A3 were checked against the stock
+code on the 48 histories the jump model received in the traced run.
 
 **A1. Run the DACT encoder and decoder only on the solution whose heat-map is used.**
 In `E2ENet.forward` only the GGCN and the block transformer mix information between
@@ -144,7 +152,8 @@ every N^2 term. `jump_backbone` / `jump_rows` in the probe script are a working 
 heat-maps are candidates, but only the winner is decoded. Compute DACT + decoder for a
 few solutions at a time, score them, keep the best heat-map. Same pick and identical
 routes on 48/48. Memory 3184 to 805 MB at N = 101, S = 700 with chunks of 16; no time
-saving. The chunk size should shrink as N grows.
+saving. The chunk size should shrink as N grows (1.1 GB at N = 1001, S = 100 with one
+solution per chunk). Only 7 of 48 calls took this path in the trace.
 
 **A3. Write the Hellinger distance as two matrix products.**
 `(1 - sqrt(P)) @ R.T` and `(1 - sqrt(1 - P)) @ (~R).T` replace the S x B x N^2
@@ -177,12 +186,21 @@ Each changes what the networks see or how a jump is chosen, so each needs an A/B
 solution quality before it is adopted. Several are already being tested by the
 inference-speed work (Section 7).
 
+One fact lowers the risk of B1 and B2. By design, old basins do not inform the networks'
+outputs for the active basin: the transformer mask is within a basin, search-graph edges
+never cross basins, and the GGCN pooling is per solution. The only cross-basin path in
+the code is the pooling index in `simple_normalized_aggregation`
+(`layerMaskedBlockTransformer.py:14`), which averages rows taken from different
+solutions. So running the networks on all basins is, apart from that artifact, compute
+whose result is thrown away. What old basins really supply is outside the networks: the
+Hellinger reference set (from stored routes) and extra candidate heat-maps.
+
 | # | Change | Memory effect | Risk |
 |---|---|---|---|
-| B1 | Move model sees only the active basin. Its predictions for old basins are zeroed anyway (`predictMove`). | S from about 200 to about 7 to 40 on every iteration: 5x to 20x on the dominant per-iteration term, and the same on time | Not output-identical with the released weights, because the pooling in `simple_normalized_aggregation` (`layerMaskedBlockTransformer.py:14`) mixes rows of different solutions and basins. Under test in inference-speed's `ab_moves_input.py`. |
+| B1 | Move model sees only the active basin. Its predictions for old basins are zeroed anyway (`predictMove`). | S from about 200 to about 7 to 40 on every iteration: 5x to 20x on the dominant per-iteration term, and the same on time | Not output-identical with the released weights because of the pooling index above. Under test in inference-speed's `ab_moves_input.py`. |
 | B2 | Jump backbone sees only the active basin (simple/beam), or the last k basins via the existing `history.sample(n_samples)` argument. | Removes the remaining S x N x width term from jump calls | Same caveat as B1. |
-| B3 | Hellinger candidates limited to the active basin, or to the best solution of each basin. | Candidates from S to about 40 | Changes which heat-map is picked. In the trace the stock pick was in the active basin on 24 of 46 jumps. |
-| B4 | Fix the reference inversion in the Hellinger selector. After the cast to `uint8` (`HyperHeuristic.py:397`), `~reference_solutions` is 254/255, not 0/1, so the second term ignores the references. On 44 of 46 recorded jumps the stock pick equals "the heat-map with the largest total mass"; a boolean NOT would pick a different heat-map on 28 of 46. | None | Not a memory item, but it decides what B3 should preserve. The current selector is not measuring diversity as intended; fixing it may help or hurt quality and needs its own A/B. |
+| B3 | Hellinger candidates limited to the active basin, or to the best solution of each basin. | Candidates from S to about 40 | Changes which heat-map is picked. Replaying the stock rule on the 46 recorded histories with at least 3 basins, its pick was in the active basin on 24. |
+| B4 | Fix the reference inversion in the Hellinger selector. After the cast to `uint8` (`HyperHeuristic.py:397`), `~reference_solutions` is 254/255, not 0/1, so the second term ignores the references. Replayed on the same 46 recorded histories, the stock pick equals "the heat-map with the largest total mass" on 46; a boolean NOT would pick a different heat-map on 26. (The run itself used this selector 7 times.) | None | Not a memory item, but it decides what B3 should preserve. The current selector does not measure diversity as intended; fixing it may help or hurt quality and needs its own A/B. Low urgency for memory, since the beam step replaces most Hellinger jumps after iteration 127. |
 | B5 | Fix the pooling index (`repeat` to `repeat_interleave`). | None directly; it makes basins independent, which makes B1/B2 exact and allows caching the outputs of purged basins. | The checkpoints were presumably trained with the current index. Under test in inference-speed. |
 | B6 | Keep fewer basins (`maxPSGsamples` 32 to 8 or 16). | Linear in S | Changes the Hellinger reference set and the model input. |
 | B7 | Half precision (bf16/fp16 autocast) on GPU. | About 2x on every term | Small numeric drift; the argmax decoders are tolerant, the Hellinger near-ties are not. |
@@ -194,21 +212,22 @@ After Tiers A and B the picture at large N is: one solution's N^2 (cheap up to a
 thousand nodes), plus the per-solution, per-node feature rows of whatever history the
 networks still see. The ideas below are ranked against that residual.
 
-**C1. Compact history records (MARCO, MIStar, MEMENTO).** The memory-augmented peers
-never carry full solutions through the network: they store a fixed-size record per
-visited solution and retrieve the top-k similar ones. COAgents already pools each
-solution to a vector `z` for the GGCN gates and the attention keys; only the attention
-*values* are per-node. Proposal: old basins contribute pooled vectors only (computed
-once, when the basin is purged), and N-row features exist only for the active basin.
-Memory goes from S x N x w to S x w + A x N x w, and the old-basin part becomes a cache.
-This keeps the PSG, the three agents and the jump; it changes the transformer's value
-path. Saving: large (5x to 20x at any N, on top of nothing if B1/B2 are adopted, but
-without discarding the history). Effort: medium, retraining of both models. Risk: medium.
+**C1. Let the history inform the networks through compact records (MARCO, MIStar,
+MEMENTO).** The memory-augmented peers store a fixed-size record per visited solution and
+retrieve the top-k similar ones. In COAgents the networks do not use old basins at all
+(Section 4), so this would add a mechanism, not compress one: each purged basin is reduced
+once to a pooled vector (or its best route's adjacency), and the active basin attends to
+the k most similar records. Cost: S x w for the records plus A x N x w for the active
+basin, the same footprint as B1/B2. It is the literature-backed way to give the move and
+jump agents a view of earlier basins if the A/B shows that seeing only the active basin
+loses quality, or if cross-basin context is wanted as a method improvement. Saving: none
+beyond B1/B2; it avoids going back to S x N. Effort: medium, retraining of both models.
+Risk: medium.
 
-**C2. Top-k retrieval of basins (MIStar).** Instead of all 32 basins, feed the k basins
-most similar to the active one (the route arrays are stored, so adjacency overlap is
-cheap). A learned version of B2/B6. Saving: 32/k on the history term. Effort: low to
-medium. Risk: low to medium.
+**C2. Top-k retrieval of basins for the jump selector (MIStar).** The Hellinger step
+compares against the best route of every kept basin. Retrieving the k most similar or
+most recent basins, with MIStar's adjacency-overlap similarity, bounds the reference set
+and the candidate set. Saving: small after A2/A3. Effort: low. Risk: low to medium.
 
 **C3. Encode only what changed (L2Seg, DRHG, recurrent state encoders).** Consecutive
 solutions in a basin differ by one operator pass. The 6 raw node features are identical
@@ -253,7 +272,7 @@ Saving is for peak memory at N = 101 / at N = 1000, relative to stock.
 | # | Idea | Saving (N = 101 / N = 1000) | Effort | Quality risk | Retrain |
 |---|---|---|---|---|---|
 | A1 | DACT + decoder on the used row | 5x on jump calls / over 30x | low (prototype exists) | none (verified) | no |
-| A2 | Chunked Hellinger candidates | 4x / over 30x | low (prototype exists) | none (verified) | no |
+| A2 | Chunked Hellinger candidates | 4x / over 20x (1.1 GB measured at S = 100) | low (prototype exists) | none (verified) | no |
 | A3 | Hellinger as matrix products | 17x host / removes about 32 GB | trivial | none beyond float ties | no |
 | A4 | Return one heat-map | small / about 1 GB | trivial with A1 | none | no |
 | B1 | Move model on active basin | 5x to 20x per iteration, similar on time | low | needs A/B (in progress) | no |
@@ -263,8 +282,8 @@ Saving is for peak memory at N = 101 / at N = 1000, relative to stock.
 | B7 | Half precision on GPU | 2x | low | low | no |
 | B3/B4 | Hellinger candidate set and inversion fix | candidates S to 40 | low | changes jump choice, needs A/B | no |
 | B6 | Fewer basins | linear | trivial | medium | no |
-| C1 | Compact history records | 5x to 20x, keeps history | medium | medium | yes |
-| C2 | Top-k basin retrieval | up to 32/k | low to medium | low to medium | yes |
+| C1 | Compact history records for cross-basin context | none beyond B1/B2 | medium | medium | yes |
+| C2 | Top-k basin retrieval in the jump selector | small after A2/A3 | low | low to medium | no |
 | B8/C4 | Sparse heat-map | none / matters above N of a few thousand | medium | low (CVRP), medium (VRPTW) | no / yes |
 | C3 | Delta encoding of solutions | large at large N | high | medium to high | yes |
 | C5 | Destroy-set jump | removes N x N output | high | high | yes |
@@ -276,8 +295,8 @@ Suggested sequence:
    Exact, measured, and it removes the N^2-times-S terms that cause the blow-up.
 2. Decide B1/B2 from the quality A/B. With them, both networks run on tens of solutions
    and N = 1000 fits in about 1 GB per call.
-3. If the history should keep informing the networks at large N, C1 (with C2) is the
-   literature-backed way to keep it without paying S x N.
+3. If the A/B shows that the networks need more than the active basin, add cross-basin
+   context through compact records (C1), not by feeding whole old basins again.
 4. Leave C3 to C6 until a run at N of 1000 or more shows what remains. Treat C7 as a
    separate question about solution quality at that size.
 
@@ -285,7 +304,8 @@ Suggested sequence:
 
 - B1 (active-basin move model), B5 (pooling index) and caching of purged basins are being
   tested there (`scripts/profiling/ab_moves_input.py`, `check_block_independence.py` on
-  branch `inference-speed/profiling`). This document only adds their memory effect.
+  branch `inference-speed/profiling`, not yet on `main`). This document only adds their
+  memory effect.
 - A1 to A4 touch `predictJump`, `predictBeam` and `E2E_model_inference`, which a
   heat-map cache would also touch. Because of the pooling index, cached heat-maps of old
   basins are not exact with the released weights, whereas A1/A2 are. The two changes
