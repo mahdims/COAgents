@@ -1,6 +1,6 @@
 # Running COAgents on Fir (Alliance Canada)
 
-Set up and checked on 2026-12-13 against commit `6deb4b92`.
+Set up and checked on 2026-12-13 against `main` at `4944e3c4`.
 
 ## Layout on Fir
 
@@ -16,30 +16,28 @@ or `def-reiwalt1_gpu` depending on whether the job requests a GPU.
 
 ## Environment
 
-- Modules: `StdEnv/2023`, `python/3.11` (Python 3.11.5). `gcc/13.3` is only
-  needed to rebuild pyvrp.
+- Modules: `StdEnv/2023`, `python/3.11` (Python 3.11.5).
 - Packages:
 
 | Package | Version | Source |
 |---|---|---|
 | torch | 2.4.1 (CUDA 12.2 build) | Alliance wheelhouse |
-| numpy | 2.4.2 | Alliance wheelhouse |
+| numpy | 2.2.2 | Alliance wheelhouse |
 | torch_geometric | 2.8.1 | Alliance wheelhouse |
 | networkx | 3.6.1 | Alliance wheelhouse |
 | pandas | 3.0.5 | Alliance wheelhouse |
 | h5py | 3.16.0 | Alliance wheelhouse |
 | matplotlib | 3.11.1 | Alliance wheelhouse |
-| pyvrp | **0.10.1** | PyPI sdist, built from source |
+| pyvrp | 0.11.3 | PyPI sdist, built from source |
 | vrplib | 1.5.1 | PyPI (pyvrp dependency) |
 
-### pyvrp version
+### Versions
 
-pyvrp is not in the Alliance wheelhouse, so pip builds it from the PyPI sdist.
-`requirements.txt` pins `pyvrp==0.10.1`. Newer releases (0.14.1, which an
-unpinned `pyvrp>=0.9` resolves to) no longer have the `Exchange10..Exchange33`
-operators that `heuristics/VRPSolution.py` imports. 0.10.1 is also the version
-used on the Mac. pyvrp 0.14.1 additionally fails to build with the default
-gcc 12 (missing `<format>`); the setup script loads `gcc/13.3` for the build.
+`requirements.txt` pins `pyvrp==0.11.*` and `numpy>=2.0,<2.3`, the same as the
+Mac setup. pyvrp is not in the Alliance wheelhouse, so pip builds it from the
+PyPI sdist with the default compiler (a few minutes). NumPy 2.2.2 is the newest
+Alliance wheel inside the range for Python 3.11. The wheelhouse default (2.4.2)
+is outside it, so `setup_env.sh` pins NumPy explicitly.
 
 ## Activate
 
@@ -48,9 +46,7 @@ cd ~/COAgents
 source scripts/fir/env.sh      # module load StdEnv/2023 python/3.11 + activate venv
 ```
 
-If `scripts/fir/env.sh` hasn't been pulled to Fir yet, use `source ~/COAgents/env.sh`.
-It's an identical untracked copy, listed in `.git/info/exclude`. Load modules
-*before* you activate the venv: loading `python/3.11` after activation puts the
+Load modules *before* you activate the venv: loading `python/3.11` after activation puts the
 module's Python back on `PATH`, and imports then fail.
 
 ## Rebuild from scratch
