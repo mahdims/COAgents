@@ -74,6 +74,12 @@ def main():
     out.append("Counts by problem tag: " + ", ".join(
         f"{p} {n}" for p, n in prob_counts.most_common()) + ".")
     out.append("")
+    out.append(
+        "The `Read` column records how deeply each paper was read for the reviews: "
+        "`title` (no PDF or no usable abstract), `abstract`, `findings` (abstract, "
+        "results and conclusions), or `see large-n review` (depth tags are given there)."
+    )
+    out.append("")
     out.append("To search: `grep -i <keyword> docs/literature/papers.csv`, or filter the "
                "CSV on the `family`, `problems`, `year` or `venue` columns.")
     out.append("")
@@ -94,8 +100,8 @@ def main():
         fam_rows.sort(key=lambda r: (-(int(r["year"]) if r["year"] else 0), r["title"]))
         out.append(f"## {name}")
         out.append("")
-        out.append("| Title | Authors | Year | Venue | Problems | Paper | Code | Local file |")
-        out.append("|---|---|---|---|---|---|---|---|")
+        out.append("| Title | Authors | Year | Venue | Problems | Paper | Code | Local file | Read | Notes |")
+        out.append("|---|---|---|---|---|---|---|---|---|---|")
         for r in fam_rows:
             paper = link(r["arxiv"] or "link", r["paper_url"])
             repo = link("code", r["code_url"])
@@ -103,7 +109,8 @@ def main():
             title = r["title"].replace("|", "/")
             out.append(
                 f"| {title} | {r['authors']} | {r['year']} | {r['venue']} | "
-                f"{r['problems'].replace(';', ', ')} | {paper} | {repo} | {lf} |"
+                f"{r['problems'].replace(';', ', ')} | {paper} | {repo} | {lf} | "
+                f"{r['read']} | {r['notes']} |"
             )
         out.append("")
 
