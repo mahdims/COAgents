@@ -22,7 +22,7 @@ or `def-reiwalt1_gpu` depending on whether the job requests a GPU.
 | Package | Version | Source |
 |---|---|---|
 | torch | 2.4.1 (CUDA 12.2 build) | Alliance wheelhouse |
-| numpy | 2.2.2 | Alliance wheelhouse |
+| numpy | 2.4.2 | Alliance wheelhouse |
 | torch_geometric | 2.8.1 | Alliance wheelhouse |
 | networkx | 3.6.1 | Alliance wheelhouse |
 | pandas | 3.0.5 | Alliance wheelhouse |
@@ -33,11 +33,10 @@ or `def-reiwalt1_gpu` depending on whether the job requests a GPU.
 
 ### Versions
 
-`requirements.txt` pins `pyvrp==0.11.*` and `numpy>=2.0,<2.3`, the same as the
+`requirements.txt` pins `pyvrp==0.11.*` and `numpy>=2.0,<3`, the same as the
 Mac setup. pyvrp is not in the Alliance wheelhouse, so pip builds it from the
-PyPI sdist with the default compiler (a few minutes). NumPy 2.2.2 is the newest
-Alliance wheel inside the range for Python 3.11. The wheelhouse default (2.4.2)
-is outside it, so `setup_env.sh` pins NumPy explicitly.
+PyPI sdist with the default compiler (a few minutes). NumPy is the wheelhouse
+default for Python 3.11 (2.4.2).
 
 ## Activate
 
