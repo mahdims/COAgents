@@ -1,11 +1,31 @@
 # Inference speed: where the time goes and how to cut it
 
-Scope: VRPTW-100, released checkpoints, method unchanged. Measured on an Apple M5 Pro,
-CPU, one torch thread, machine under load (absolute times inflated; ratios are reliable).
-No CUDA measurement yet. Scripts: `scripts/profiling/profile_inference.py`,
+Scope: VRPTW-100, released checkpoints, method unchanged. Measured on an Apple M5 Pro
+(CPU, one torch thread, machine under load, so absolute times are inflated and ratios are
+reliable) and on one Fir H100 node (Slurm job 10421760, 4 CPU cores). Scripts: `scripts/profiling/profile_inference.py`,
 `check_block_independence.py`, `ab_moves_input.py`; GPU job: `scripts/fir/profile_inference.sbatch`.
 
-## Where the time goes (5 instances x 1000 iterations, 1522 s)
+## Where the time goes on an H100 (5 instances x 1000 iterations)
+
+19.4 s per instance, which matches the paper's 19 s. On the GPU the networks are no longer
+the main cost; the Python side is.
+
+| Stage | Share | ms per call |
+|---|---|---|
+| Node + move network forward | 28.6% | 5.8 |
+| embed_sample | 18.3% | 3.5 |
+| 19 low-level heuristics | 17.8% | 3.6 |
+| ALNS warm start | 5.5% | 1070 per instance |
+| predictMove outside the forward (masks, PSG2, copies) | 7.4% | 1.5 |
+| Host to device copies | 2.6% | |
+| Jump network forward | 2.8% | 11.7 |
+| Beam search | 2.4% | 12 |
+| history sample / PSG2 / update | 4.2% | |
+
+The GPU is busy for roughly a third of the wall time, so it is idle most of the time.
+The same node's 4 CPU cores need 232 s per instance (network forwards 94%).
+
+## Where the time goes on the Mac CPU (5 instances x 1000 iterations, 1522 s)
 
 | Stage | Share |
 |---|---|
@@ -20,8 +40,8 @@ No CUDA measurement yet. Scripts: `scripts/profiling/profile_inference.py`,
 The forward time grows linearly with the number of solutions K in the history
 (about 50 ms at K<50, 430 ms at K 200-400). The active basin is about 5% of the input;
 the other 95% are historical basins whose predictions are masked out afterwards.
-The Python heuristics are not the bottleneck on CPU. On a GPU the split is probably closer
-to even; one CUDA profile is needed before keeping that explanation in the paper.
+The Python heuristics are not the bottleneck on CPU. On the H100 they are, together with
+`embed_sample` and the warm start, so the paper's limitations paragraph holds for GPU runs.
 
 ## Measured speedups (16 instances, 1000 iterations, same seeds, no early stop)
 
@@ -52,28 +72,38 @@ to even; one CUDA profile is needed before keeping that explanation in the paper
 3. The Hellinger selector inverts a uint8 array with `~` (254/255 instead of 0/1), so its
    score is dominated by a reference-free term.
 
-## Options, ranked
+## Options, ranked for GPU runs
 
 Exact with the released weights:
-1. Jump network: compute only new or changed basins and cache the rest (measured 41 s -> 6 s);
-   reuse the heat-map when the beam fails (5 of 46 forwards are repeats).
-2. Run several workers per GPU / CPU workers and report per-instance time. The 5.3 h figure is
-   1000 x 19 s solved serially; the MVMoE baselines solve 32 instances in parallel on 32 cores.
-3. Move network, dead-computation removal and layer-0 caching for historical basins:
-   1.3-1.5x measured on the forward, about 2x estimated.
-4. Python side: cache constant features in `embed_sample`, reuse `Solution`, cache
-   `compute_neighbours`, keep the history on the device. About 5 ms per iteration; small on CPU,
-   an estimated 15-25% on GPU.
+1. Several workers per GPU. The GPU is idle about two thirds of the time and a run needs about
+   1.4 GB, so 4-8 processes per H100 should give close to that many times the throughput.
+   The 5.3 h figure is 1000 x 19 s solved serially; the MVMoE baselines solve 32 instances in
+   parallel on 32 CPU cores. Report per-instance time and worker count.
+2. Python side, about 40% of GPU wall time: cache the constant customer features in
+   `embed_sample` (3.5 ms -> about 0.3 ms per call), reuse one `Solution` instead of rebuilding
+   it, cache `compute_neighbours` per instance, keep the history on the device. Estimated
+   1.3-1.5x per instance on GPU.
+3. Port the slow in-house operators (shift 10 ms, cross-exchange 14 ms, path relocation 8 ms,
+   2-opt* 5 ms per call) to Numba with the same scan order. Estimated another 10-15% on GPU.
+   Effort is high; worth it only after items 1 and 2.
+4. Jump network: compute only new or changed basins and cache the rest (measured on CPU
+   41 s -> 6 s, final costs identical); reuse the heat-map when the beam fails. Small on GPU
+   (jump forward is 3%), large on CPU.
+5. Move network, dead-computation removal and layer-0 caching for historical basins:
+   1.3-1.5x measured on the CPU forward. On GPU the forward is 29%, so about 10% per instance.
 
 Behaviour-changing (needs a larger A/B or retraining):
-5. Move network on the active basin only: 5.4x per instance alone, about 13x with item 1.
-6. Fix the pooling index and retrain: makes item 5 exact and enables simple batching and padding.
+6. Move network on the active basin only: 5.4x per instance on CPU, about 13x with item 4.
+   On GPU it removes most of the 29% forward share, so about 1.3x per instance.
+7. Fix the pooling index and retrain: makes item 6 exact and allows padding and batching
+   several instances into one forward.
+
+On CPU-only machines the ranking is different: items 4 and 6 come first, item 2 matters little.
 
 Not worth doing: fp16 (outputs move by 0.13-0.16), torch.compile (slower, K changes every call),
 porting heuristics to C++/Numba (they are 1% of time), beam search tuning.
 
 ## Open
 
-- CUDA profile on an H100 (job script ready).
 - A/B of item 5 on several hundred instances.
 - Whether the zeroed jump attention and the Hellinger inversion are intended.
