@@ -11,7 +11,8 @@ Set up and checked on 2026-12-13 against commit `6deb4b92`.
 | Scratch for large outputs, run logs, build logs | `~/scratch/COAgents` (purged after ~60 days unused) |
 | Backed-up project space (copy results worth keeping here) | `/project/def-reiwalt1/$USER` |
 
-Slurm accounts: `def-reiwalt1_cpu` and `def-reiwalt1_gpu`.
+Slurm account: `--account=def-reiwalt1`. Slurm routes it to `def-reiwalt1_cpu`
+or `def-reiwalt1_gpu` depending on whether the job requests a GPU.
 
 ## Environment
 
@@ -67,8 +68,9 @@ python -c "import sys; sys.path[:0]=['heuristics','model']; import HyperHeuristi
 ```
 
 The login node has no GPU (`torch.cuda.is_available()` is False there). Run real
-solves through Slurm with `--account=def-reiwalt1_gpu` and `--gpus=1`, or on CPU
-with `-g -1`. Keep login-node use to smoke checks: one `RunHH.py` solve has a
+solves through Slurm with `--account=def-reiwalt1`. Fir requires a GPU type,
+e.g. `--gpus=h100:1` (an H100 MIG slice such as
+`nvidia_h100_80gb_hbm3_1g.10gb:1` also works); for CPU runs pass `-g -1`. Keep login-node use to smoke checks: one `RunHH.py` solve has a
 2000 s time limit.
 
 ## Known quirk
