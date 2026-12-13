@@ -16,6 +16,12 @@ Variants (same instances, same seeds, fixed iteration budget, no early stop):
 
 Usage (repo root):
     python scripts/profiling/ab_moves_input.py -n 16 --procs 8 --out ab_moves.json
+Slurm arrays: `--task i --ntasks n` runs every n-th (instance, seed) pair with all its variants,
+`--seeds 2` runs each instance with several seeds, `--device cuda` runs on the GPU.
+Every job gets a fresh process, so variant patches never leak between jobs.
+A variant name ending in `_rep` (e.g. `stock_rep`) runs exactly like its base and is used
+for repeat-run (A/A) determinism checks. Each result carries `traj`, the best cost found
+so far each time it improves, as [solutions stored, seconds since start, best cost].
 """
 import argparse, json, os, sys, time
 import multiprocessing as mp
@@ -24,11 +30,15 @@ VARIANTS = ("stock", "active", "fixed", "fixed_active")
 
 
 def worker(job):
-    k, variant, a = job
+    k, seed_id, variant, a = job
+    seed = a.seed + 1000003 * seed_id + k
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import numpy as np, torch as th
-    th.set_num_threads(1)
+    th.set_num_threads(a.threads)
+    import random
+    random.seed(seed)
     import profile_inference as P
+    P.DEVICE = th.device(a.device)
     import check_block_independence as Cb
     import layerMaskedBlockTransformer as L
     HHmod, INF = P.HHmod, P.INF
@@ -40,7 +50,28 @@ def worker(job):
             return th.zeros(n.sum(), z.shape[-1], dtype=z.dtype, device=z.device).index_add(0, idx, z, alpha=1. / float(l))
         L.simple_normalized_aggregation = aggregation
 
+    if variant.endswith("_rep"):
+        variant = variant[:-len("_rep")]
+        rep = True
+    else:
+        rep = False
     P.install_timers()
+    traj, best, t_start = [], [float("inf")], [None]
+    upd = P.HISTmod.HistoryHH.update
+    def update_logged(self, vertex, heuristic, sample):
+        c = float(sample.u[0, 0])
+        if c < best[0]:
+            best[0] = c
+            traj.append((len(traj_calls), round(time.perf_counter() - t_start[0], 3), c))
+        traj_calls.append(1)
+        return upd(self, vertex, heuristic, sample)
+    traj_calls = []
+    P.HISTmod.HistoryHH.update = update_logged
+    solve = HHmod.HyperHeuristic.solve
+    def solve_clocked(self, *args, **kw):   # trajectory times count from solve entry, like `wall`
+        t_start[0] = time.perf_counter()
+        return solve(self, *args, **kw)
+    HHmod.HyperHeuristic.solve = solve_clocked
     if variant.endswith("active"):
         full_inference = HHmod.model_inference
         def active_inference(batches, model, device_ids=None):
@@ -55,13 +86,17 @@ def worker(job):
             return [out]
         HHmod.model_inference = active_inference
 
-    np.random.seed(a.seed + k)
-    model = INF.build_load_model(f"/{a.problem_type}/checkpoints/").eval()
-    modelE2E = INF.build_load_E2E_model(f"/{a.problem_type}/checkpointsE2E/").eval()
+    np.random.seed(seed % 2**32)
+    th.manual_seed(seed)
+    model = INF.build_load_model(f"/{a.problem_type}/checkpoints/").to(P.DEVICE).eval()
+    modelE2E = INF.build_load_E2E_model(f"/{a.problem_type}/checkpointsE2E/").to(P.DEVICE).eval()
     with open(os.path.join(a.data_dir, "BestObj.json")) as f:
         bks = json.load(f)[f"instance_{k}"]["cost"]
-    r = P.run_instance(f"instance_{k}", a.data_dir, a.problem_type, model, modelE2E, None, a.iters, 1e9, a.seed + k)
-    r.update(variant=variant, instance=k, bks=bks, gap_bks=(r["cost"] - bks) / bks,
+    r = P.run_instance(f"instance_{k}", a.data_dir, a.problem_type, model, modelE2E,
+                       bks if a.bks_stop else None, a.iters, 1e9, seed)
+    if rep: variant = variant + "_rep"
+    r.update(traj=traj, n_solutions=len(traj_calls))
+    r.update(variant=variant, instance=k, seed_id=seed_id, seed=seed, device=a.device, bks=bks, gap_bks=(r["cost"] - bks) / bks,
              t_moves=P.T["nn.moves.forward"], t_jump=P.T["nn.jump.backbone"] + P.T["nn.jump.rows"], t_heur=P.T["heur.total"],
              t_beam=P.T["jump.beam_search"])
     return r
@@ -77,18 +112,37 @@ if __name__ == "__main__":
     ap.add_argument("--procs", type=int, default=8)
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--variants", default=",".join(VARIANTS))
+    ap.add_argument("--seeds", type=int, default=1)
+    ap.add_argument("--device", default="cpu")
+    ap.add_argument("--threads", type=int, default=1)
+    ap.add_argument("--bks_stop", action="store_true", help="stop at 0.1%% gap to the best-known cost, as in RunHH")
+    ap.add_argument("--task", type=int, default=0)
+    ap.add_argument("--ntasks", type=int, default=1)
     ap.add_argument("--out", default="ab_moves.json")
     a = ap.parse_args()
-    jobs = [(k, v, a) for k in range(a.first, a.first + a.n_instances) for v in a.variants.split(",")]
+    # Shard (instance, seed) pairs, then run every variant of a pair in the same task, so the
+    # variants of a pair share hardware; alternate the variant order between pairs.
+    pairs = [(k, sd) for k in range(a.first, a.first + a.n_instances) for sd in range(a.seeds)]
+    variants = a.variants.split(",")
+    jobs = [(k, sd, v, a) for i, (k, sd) in enumerate(pairs[a.task::a.ntasks])
+            for v in (variants if i % 2 == 0 else variants[::-1])]
+    if os.path.exists(a.out):   # resume: skip jobs already in the output file
+        with open(a.out) as f:
+            done = {(r["instance"], r["seed_id"], r["variant"]) for r in json.load(f)["results"]}
+        jobs = [j for j in jobs if (j[0], j[1], j[2]) not in done]
     res = []
+    if os.path.exists(a.out):
+        with open(a.out) as f:
+            res = json.load(f)["results"]
     with mp.get_context("spawn").Pool(a.procs, maxtasksperchild=1) as pool:
         for r in pool.imap_unordered(worker, jobs):
             res.append(r)
             print("{variant:13s} instance_{instance}: gap {gap_bks:.2%} wall {wall:.0f}s".format(**r), flush=True)
             with open(a.out, "w") as f:
-                json.dump(dict(args=vars(a), results=res), f)
+                json.dump(dict(args={k: v for k, v in vars(a).items()}, results=res), f)
     print(f"\n{'variant':13s} {'mean gap':>9s} {'mean wall s':>12s} {'moves nn s':>11s} {'jump nn s':>10s} {'heur s':>7s} {'beam s':>7s}")
     for v in a.variants.split(","):
         rs = [r for r in res if r["variant"] == v]
+        if not rs: continue
         m = lambda key: sum(r[key] for r in rs) / len(rs)
         print(f"{v:13s} {m('gap_bks'):9.2%} {m('wall'):12.1f} {m('t_moves'):11.1f} {m('t_jump'):10.1f} {m('t_heur'):7.1f} {m('t_beam'):7.1f}")
