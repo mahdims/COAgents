@@ -283,7 +283,7 @@ def cmd_trace(args) :
                             "seconds": round(time.perf_counter() - t0, 4), "rss_mb": round(rss_mb(), 1)})
             if kind == "jump" and args.save_jumps :
                 os.makedirs(args.save_jumps, exist_ok=True)
-                state = {"sample": s,
+                state = {"sample": s, "data_dir": args.data_dir, "instance": args.instance,
                          "costs": [alg.history.get_cost(i) for i in range(len(alg.history))],
                          "t": [h.t for h in alg.history], "nodes": alg.history.NUMBER_NODES}
                 with open(path.join(args.save_jumps, f"jump_{jump_no[0]:03d}.pkl"), "wb") as f :
@@ -329,15 +329,25 @@ def cmd_check(args) :
     from inferance import E2E_model_inference, construct_routes_from_predictions, get_instance_settings
     from InstanceReader import InstanceReader
     (_, modelE2E, device, gpu_id) = load_models(args.problem_type, args.device)
-    data_dir = path.join(REPO, args.data_dir) if not path.isabs(args.data_dir) else args.data_dir
-    inst = InstanceReader(path.join(data_dir, f"{args.instance}.txt"))
-    inst.setDistanceType(True) ; inst.read() ; inst.BuildPyVRPData()
-    (DEM, SRV, TW, DIST, CAP, _) = get_instance_settings(inst)
-    decode = lambda p, N : construct_routes_from_predictions(p.reshape(N, N), DEM, TW, SRV, DIST, CAP)
+    decoders = {}
+
+    def decoder_for(data_dir, instance) :
+        """Greedy route decoder for one instance; read once per (data_dir, instance)."""
+        if (data_dir, instance) not in decoders :
+            full_dir = path.join(REPO, data_dir) if not path.isabs(data_dir) else data_dir
+            inst = InstanceReader(path.join(full_dir, f"{instance}.txt"))
+            inst.setDistanceType(True) ; inst.read() ; inst.BuildPyVRPData()
+            (DEM, SRV, TW, DIST, CAP, _) = get_instance_settings(inst)
+            decoders[(data_dir, instance)] = lambda p, N : construct_routes_from_predictions(p.reshape(N, N), DEM, TW, SRV, DIST, CAP)
+        return decoders[(data_dir, instance)]
+
     for fname in sorted(glob.glob(path.join(args.samples, "jump_*.pkl"))) :
         with open(fname, "rb") as f :
             st = pickle.load(f)
         (sample, N) = (st["sample"], st["nodes"])
+        # The instance recorded by `trace` wins; -d / -i are only a fallback for old samples.
+        decode = decoder_for(args.data_dir or st.get("data_dir", "dataset/MVMoE_data"),
+                             args.instance or st.get("instance", "instance_0"))
         local_area = int(sample.n[:-1].sum())
         full = E2E_model_inference(test_samples=[sample,], model=modelE2E, device_ids=[gpu_id,])
         # Simple / beam selector: the best solution of the active basin.
@@ -398,10 +408,12 @@ def main() :
     q.add_argument("--N", type=int, nargs="+", default=[101])
     q.add_argument("--B", type=int, default=32)
 
-    for name in ("trace", "check") :
-        q = sub.add_parser(name) ; common(q)
-        q.add_argument("-d", "--data_dir", default="dataset/MVMoE_data")
-        q.add_argument("-i", "--instance", default="instance_0")
+    q = sub.add_parser("trace") ; common(q)
+    q.add_argument("-d", "--data_dir", default="dataset/MVMoE_data")
+    q.add_argument("-i", "--instance", default="instance_0")
+    q = sub.add_parser("check") ; common(q)
+    q.add_argument("-d", "--data_dir", default="", help="override the data set stored in the samples")
+    q.add_argument("-i", "--instance", default="", help="override the instance stored in the samples")
     q = sub.choices["trace"]
     q.add_argument("--iters", type=int, default=600) ; q.add_argument("--time_limit", type=float, default=3600.0)
     q.add_argument("--seed", type=int, default=0)
