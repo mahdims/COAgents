@@ -101,6 +101,7 @@ class GatedGCNLayer(th.nn.Module) :
         """
 
         # Construct global embedding z with 1D convolution inside the solutions
+        # (n may be a host tensor while u and v are on the device: it is only used for sizes)
         z = self.conv1D(n, l,  u, v, self.Z, sc_indx=sc_indx)
 
         # Message passing

@@ -66,6 +66,7 @@ class MaskedBlockTransformer(th.nn.Module) :
                 u : th.FloatTensor,
                 v : th.FloatTensor,
                 debug_layers : typing.Optional[typing.List[typing.Tuple[str, th.Tensor ]]] = None,
+                attn_mask : typing.Optional[th.BoolTensor] = None, # [1, N, N] block mask, built here if not given
                 ) -> th.FloatTensor:
         assert not v.size(-1) % self.nheads , "The dimension of v tensor should be divisible by the number of heads."
         # Debug
@@ -85,9 +86,10 @@ class MaskedBlockTransformer(th.nn.Module) :
         #debug_layers.append(("k", k)) ; k.retain_grad()
 
         # Compute attention mask
-        block_indices  = th.repeat_interleave(th.arange(len(n), dtype=th.long, device=n.device), n)
-        attn_mask = (block_indices.unsqueeze(1) != block_indices.unsqueeze(0))
-        attn_mask = attn_mask.unsqueeze(0)  # adds head dimensions
+        if attn_mask is None :
+            block_indices  = th.repeat_interleave(th.arange(len(n), dtype=th.long, device=n.device), n)
+            attn_mask = (block_indices.unsqueeze(1) != block_indices.unsqueeze(0))
+            attn_mask = attn_mask.unsqueeze(0).to(q.device)  # adds head dimensions
         # Compute masked attention matrix
         attn_matrix = th.bmm(q, k.transpose(1, 2))
         attn_matrix = attn_matrix.masked_fill(attn_mask, float('-inf')) # H x N x N

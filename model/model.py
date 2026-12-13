@@ -98,25 +98,32 @@ class HeuristicNet(th.nn.Module) :
         self.loss_layer = LossBCELayer(nedge_type, ez_dim, u_dim, v_dim, loss_z_dim)
     # forward routine
     def forward(self, batch : Sample) -> typing.Union[ typing.Tuple[th.LongTensor, th.LongTensor], th.FloatTensor ] :
+        # Block sizes are read once on the host: every later use of them as a size or an
+        # index count would otherwise force a separate device synchronisation.
+        n_dev = batch.n
+        n = batch.n.cpu() ; l = batch.l.cpu() ; e = batch.e
+        l0 = int(l[0])
         # Precompute graph comvolution indices
-        sc_indx  = th.arange(batch.n.sum(), dtype=th.long, device=batch.n.device).repeat_interleave(batch.l[0], 0)
+        sc_indx  = th.arange(int(n.sum()), dtype=th.long).repeat_interleave(l0, 0).to(batch.v.device)
+        # Block attention mask, built on the host and sent once (a mid-forward upload waits for the device)
+        block_indices = th.repeat_interleave(th.arange(len(n), dtype=th.long), n)
+        attn_mask = (block_indices.unsqueeze(1) != block_indices.unsqueeze(0)).unsqueeze(0).to(batch.v.device)
         # Embed local features
         vf = self.cyclic_embedding.forward_fe(batch.v[:, : self.vi_dim])
         v  = th.cat((vf, batch.v[:, self.vi_dim :]), dim=1)
         # Embed gloable features
         (u, ez) = self.graph_embedding.forward(batch.u[:, : self.ui_dim], batch.u[:, self.ui_dim :], batch.e)
-        n = batch.n ; l = batch.l ;  e = batch.e
         # Gated graph convolutions
         u_ = u ; v_ = v
         for (ggcnn, trans) in zip(self.ggcnns, self.transs) :
             # Gated Graph convolution
-            (u_, v_) = ggcnn.forward(n, l[0].item(), u_, v_, ez, e, sc_indx)
+            (u_, v_) = ggcnn.forward(n, l0, u_, v_, ez, e, sc_indx)
             # Graph attention
-            v_       = trans.forward(n, l[0].item(), u_, v_)
+            v_       = trans.forward(n, l0, u_, v_, attn_mask=attn_mask)
         # Compute labels and the loss
         # Precompute label_solutions (it is needed for label_heuristics)
         if batch.g_dst is not None:
-            subgraph_indx = th.repeat_interleave(th.arange(n.nelement(), dtype=th.long, device=batch.g_dst.device), n)
+            subgraph_indx = th.repeat_interleave(th.arange(n.nelement(), dtype=th.long, device=batch.g_dst.device), n_dev)
             min_dist = th.scatter_reduce(th.zeros(n.nelement(), dtype=th.long, device=batch.g_dst.device, requires_grad=False),
                                         0, subgraph_indx, batch.g_dst, reduce='amin', include_self=False)
             label_solutions = (batch.g_dst == min_dist[subgraph_indx]).to(dtype=th.float32, device=batch.g_dst.device)
@@ -131,6 +138,7 @@ class HeuristicNet(th.nn.Module) :
         # Labels for solutions
         if not self.loss_solutions :
             label_solutions = None
-        loss = self.loss_layer.forward(n, l, u_, v_, sc_indx, None if label_solutions  is None else label_solutions,
+        # With labels the loss builds label sums on the device of n, so it needs the device copy
+        loss = self.loss_layer.forward(n_dev if (label_solutions is not None or label_heuristics is not None) else n, l, u_, v_, sc_indx, None if label_solutions  is None else label_solutions,
                                                               None if label_heuristics is None else label_heuristics[:, : self.nedge_type].flatten(), ee)
         return loss
