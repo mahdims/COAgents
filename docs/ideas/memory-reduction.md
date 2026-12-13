@@ -139,9 +139,11 @@ These are extrapolations from the per-solution rates in Section 2.4, not runs.
 Status: A1, A2 and A4 are implemented (`E2ENet.forward_backbone` / `forward_rows`,
 `E2E_heatmap_function` in `model/inferance.py`, used by `predictBeam` and `predictJump`).
 For A3 the code keeps the original broadcast formula and applies it to one chunk of
-candidates at a time. That bounds the host memory in the same way and keeps every
-distance bit-identical, which the matrix-product form does not; the matrix-product
-form remains an option if its speed is wanted and near-tie flips are acceptable.
+candidates at a time. That bounds the host memory in the same way without changing the
+summation order; the matrix-product form flipped near-tied picks and remains an option
+if its speed is wanted. Heat-maps computed a few at a time differ from the full-batch
+ones by up to 2.4e-6, and seeded solves are identical step for step on CPU
+(`scripts/profiling/compare_trajectory.py`).
 
 These change how the same numbers are computed. A1 to A3 were checked against the stock
 code on the 48 histories the jump model received in the traced run.

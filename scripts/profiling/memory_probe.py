@@ -12,6 +12,10 @@ Sub-commands (run from the repo root with the project Python):
           the row-restricted and chunked versions (max abs difference, same
           chosen heat-map, same decoded routes).
 
+The row-restricted call is what the solver uses. `jump_chunk` and the chunked
+part of `check` use a float32 matrix-product form of the Hellinger rule, which
+is not the solver's selector (that one applies the original formula per chunk).
+
 Variants of `peak`:
   moves            stock node/move model call
   jump             stock jump model call (all S heat-maps returned)
