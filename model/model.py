@@ -138,7 +138,7 @@ class HeuristicNet(th.nn.Module) :
         # Labels for solutions
         if not self.loss_solutions :
             label_solutions = None
-        # The training loss builds label sums on the device of n, so it needs the device copy
-        loss = self.loss_layer.forward(n_dev if self.training else n, l, u_, v_, sc_indx, None if label_solutions  is None else label_solutions,
+        # With labels the loss builds label sums on the device of n, so it needs the device copy
+        loss = self.loss_layer.forward(n_dev if (label_solutions is not None or label_heuristics is not None) else n, l, u_, v_, sc_indx, None if label_solutions  is None else label_solutions,
                                                               None if label_heuristics is None else label_heuristics[:, : self.nedge_type].flatten(), ee)
         return loss
