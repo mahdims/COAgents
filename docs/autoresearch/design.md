@@ -96,6 +96,25 @@ paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md
    N = 100 size for N = 1000. Whether `main` runs at all at N = 500 or 1000 is unknown.
 9. **Baselines are already available.** PyVRP (which provides HGS) is a dependency,
    ALNS is in `heuristics/`, and frozen `main` is the reference for COAgents itself.
+10. **Paired differences between variants are noisy.** The inference-speed study
+    compared variants on 16 VRPTW-100 instances (1,000 iterations, same seeds) and got
+    standard errors of 0.35 to 0.40 percentage points on the paired gap difference.
+    That implies a per-instance standard deviation of roughly 1.5 points, so 16
+    instances cannot resolve anything under about 1 point, and resolving 0.15 points
+    needs several hundred instances. This is the only variance measurement so far and
+    it drives the sample sizes in section 7.
+11. **The released code and weights contain defects that change behaviour when
+    fixed.** Found by the memory and inference-speed studies
+    ([`docs/ideas/memory-reduction.md`](../ideas/memory-reduction.md)): a pooling
+    index that mixes rows across solutions in the move network, an inverted reference
+    array in the Hellinger jump selector, and near-zero cross-solution attention
+    parameters in the jump checkpoints. The weights were trained with the first of
+    these in place, so a "fix" is not automatically an improvement and has to be
+    judged like any other behaviour change.
+12. **The paper's headline time is a serial total.** The 5.3 h for VRPTW-100 is 1,000
+    instances at about 19 s each, solved one after another, while the baselines it is
+    compared with were run in parallel. Time has to be reported per instance on
+    stated resources.
 
 ---
 
@@ -174,6 +193,16 @@ fixes how it is evaluated:
 | C. Needs retraining | Architecture, features, labels, losses, training data | Full scorecard, plus a training-data provenance record. Blocked until training code exists in the repository |
 | D. Analysis only | A measurement or proof that changes what is worth trying | A note in the ledger; no keep or reject |
 
+Bug fixes are not a class of their own. A fix that leaves outputs unchanged is class
+A. A fix that changes what the released weights compute (section 2, item 11) is class
+B, and if it only pays off after retraining it is recorded as a class C candidate.
+
+The loop does not start from an empty list. The memory-reduction document already
+ranks exact fixes (its tier A), behaviour changes without retraining (tier B) and
+ideas that need retraining (tier C), and the inference-speed study has measured
+candidates of the first two kinds. These map onto classes A, B and C here and form
+the first backlog; each still gets an idea card and goes through the same steps.
+
 ### Step 1. Orient
 
 Read the project profile (baseline numbers, constraints, harness commands), the running
@@ -189,6 +218,12 @@ example, how much of the gap remains if the search runs four times longer (a sea
 budget ceiling), how much is lost at N = 200 relative to N = 100 (a generalisation
 ceiling), which phase takes the time. Proposals are ranked by the ceiling they attack.
 This is phases 0 to 3 of the `optimization-heuristic-ideation` skill.
+
+Diagnosis also includes checks that the code does what the method description says,
+since three defects were found that way: whether a network's output for one basin
+depends on the others, whether any trained parameters are effectively zero, and
+whether each learned component still beats a random or trivial replacement. These
+checks are scripts, run again whenever the baseline changes.
 
 ### Step 3. Ideate
 
@@ -297,6 +332,8 @@ Tools:
 | Tool | Status | Use |
 |---|---|---|
 | `scripts/profiling/profile_run.py` | exists | diagnosis; time and memory per phase |
+| `scripts/profiling/memory_probe.py` | exists | history size per call, peak memory per network call, equivalence check of rewritten jump inference on saved inputs |
+| `docs/ideas/memory-reduction.md`, inference-speed results | exist (the second in review) | measured cost breakdown and the first backlog of candidates |
 | Mac environment, Fir environment and Slurm scripts | exist (Fir in review) | smoke and development tiers on the Mac; validation and milestone tiers on Fir |
 | `docs/literature/` (60 papers reviewed) | exists | grounding for idea cards |
 | PyVRP HGS, in-repo ALNS | exist | reference costs and time-matched baselines |
@@ -379,7 +416,9 @@ then aggregated.
 | Tightness | training-like; tighter capacity (more routes); for VRPTW, narrower and wider windows |
 | Depot | random; central; corner |
 
-Not every combination is needed. The validation grid in section 7.8 uses 24 strata.
+Not every combination is needed. The validation set in section 7.8 uses four
+in-distribution strata with many instances each and 16 shifted or larger strata with
+a few each.
 
 **Sources.**
 
@@ -469,7 +508,9 @@ Mac are indicative and are never used for a time claim.
 
 **Budget sizes.** Per instance, proportional to N. Proposed starting point, to be
 calibrated: a *standard* budget of 60 s per 100 customers on one CPU core and a
-*short* budget of a quarter of that. All methods get the same budget on the same hardware.
+*short* budget of a quarter of that. All methods get the same budget on the same hardware. Time is always
+reported per instance on stated resources; a total over a batch is never reported
+alone, because it depends on how many instances were run side by side.
 
 For orientation: 1,000 iterations of `main` took 109 s at N = 50 and about 188 s at
 N = 100 on the Mac CPU, and the Routing Arena protocol uses 2.4 N seconds. The
@@ -559,10 +600,12 @@ itself logged.
 
 Because signed gaps can be near zero, quality effects are measured as differences in
 percentage points (pp) of gap per instance, not as per-instance ratios. Proposed
-starting values, to be replaced after calibration: minimum effect of 0.10 pp on mean
-final gap or mean primal integral (about 3 % of the 3.7 % gap the paper reports at
-N = 100), 10 % on the median time-to-target ratio, 10 % on peak memory; margins of
-0.03 pp on gap and primal integral, 5 % on time and memory. An idea
+starting values, to be replaced after calibration: minimum effect of 0.15 pp on mean
+final gap or mean primal integral (about 4 % of the 3.7 % gap the paper reports at
+N = 100; see "Sample sizes" below for why not smaller), 10 % on the median
+time-to-target ratio, 10 % on peak memory. Non-inferiority margins: 0.15 pp on gap
+and primal integral (a tighter margin cannot be verified at this sample size), 5 % on
+time and memory. An idea
 may declare a trade (for instance, 30 % less memory for 1 % worse gap) in its card
 before the run; a trade discovered after the run is a new idea and a new run.
 
@@ -583,6 +626,29 @@ path. So if the equivalence run fails, the harness compares the networks' output
 inputs captured from the baseline run: if they agree within a stated tolerance, the
 change is "numerically equivalent, trajectory differs" and is judged as class B with
 quality as a non-inferiority axis; if they do not, it is simply class B.
+
+**Sample sizes.** With a per-instance standard deviation of the paired gap difference
+near 1.5 points (section 2, item 10; one measurement, at N = 100 and 1,000
+iterations), the 95 % interval on a mean difference has a half-width of about
+2.9 / sqrt(n) points: 0.74 at n = 16, 0.24 at n = 150, 0.12 at n = 600. An effect
+needs to be about 1.4 times the half-width to be detected four times out of five.
+Three consequences:
+
+- The smoke and development tiers can only see effects of roughly a point or more on
+  quality. They are for catching breakage and clear losses, and for time and memory,
+  which are much less noisy.
+- The validation tier puts most of its instances where runs are cheap. Its
+  in-distribution block has 600 instances with one seed each, which resolves about
+  0.17 points; more instances are worth more than more seeds per instance until
+  calibration shows otherwise.
+- The proposed minimum effect on in-distribution gap is therefore 0.15 points, not
+  smaller. A change believed to be worth less than that is tested at a milestone-size
+  run or bundled with related changes, and is not kept on a validation run alone.
+
+Validation runs are split in two halves. After the first half the harness may stop a
+run for futility (the interval already excludes the minimum effect in the improving
+direction). It never stops early to declare a keep, so the false-keep rate is not
+inflated.
 
 **Calibration, before any idea is judged.** Run the baseline against itself on
 different seeds (an A/A test) at each tier. This gives the seed-to-seed spread of each
@@ -649,14 +715,13 @@ implementation task is to calibrate these.
 | T0 sanity | Mac | 2 (N = 50) | 1 | 5 s | under 1 core-min | under 1 min | Does it run; checker and unit tests pass; protected paths untouched |
 | T1 smoke | Mac | 24 dev (6 per problem and size, N = 50 and 100) | 1 | 10 s (N = 50), 20 s (N = 100), CPU time | 6 core-min per arm | 2 to 4 min with 4 workers (baseline cached per day) | Many iterations a day; catches clear losses. Never a keep |
 | T2 development | Mac or Fir | 64 dev (in-distribution, plus N = 200) | 2 | standard (30 to 120 s) | about 2.3 core-h per arm, 4.5 for 2 arms | 35 min (baseline cached) to 70 min on the Mac with 4 workers; about 10 min on 32 Fir cores plus queue | Reject or go on. Tuning is allowed here |
-| T3 validation | Fir | 288 (24 strata x 12), N = 50 to 500 | 2 | standard (30 to 300 s; mean about 130 s) | about 40 core-h for 2 arms | 40 to 60 min on 64 cores plus queue | The keep decision. Counted against the retry limit and the epoch |
-| T3 re-run | Fir | same set | 2 new | standard | about 20 core-h (candidate arm) plus baseline | 30 to 40 min | Confirmation by the auditor |
+| T3 validation | Fir | 792: an in-distribution block of 600 (2 problems x N = 50 and 100 x 150) and a generalisation block of 192 (16 strata x 12, N = 100 to 500) | 1 (in-distribution), 2 (generalisation) | standard (30 to 300 s) | about 22 core-h per arm, 44 for 2 arms | 40 to 60 min on 64 cores plus queue | The keep decision. Counted against the retry limit and the epoch |
+| T3 re-run | Fir | same set | new seeds | standard | about 44 core-h (both arms) | 40 to 60 min | Confirmation by the auditor |
 | T4 milestone | Fir | about 600 fresh (all strata, held-out families, N up to 1000) plus report sets | 5 | standard and short | about 230 core-h per arm, 460 for 2 arms on the fresh set; report sets extra | 3 to 4 h on 128 to 192 cores | Scorecard of the integration branch; numbers for tables. Every 10 or so kept changes, or on request |
 
-One-off costs per instance set (estimates): references for a validation epoch, 288
-instances x 3 seeds at four times the standard budget, about 125 core-h; HGS, ALNS and
-floor baselines for the same set, 288 x 2 seeds x 3 methods at the standard budget,
-about 60 core-h. For a milestone set these are roughly three to four times larger,
+One-off costs per instance set (estimates): references for a validation epoch, 792
+instances x 3 seeds at four times the standard budget, about 175 core-h; HGS, ALNS and
+floor baselines for the same set at the standard budget, about 65 core-h. For a milestone set these are roughly three to four times larger,
 mostly because of N = 1000.
 
 What this gives in practice: tens of smoke runs a day per implementer on the Mac, a
@@ -664,11 +729,20 @@ handful of development runs (more if they go to Fir), and a validation decision 
 plus queueing. A validation epoch of 30 decisions costs on the order of 2,000 core-h
 including confirmation re-runs and references.
 
+Scheduling on Fir (from [`docs/setup/fir.md`](../setup/fir.md)): the CPU allocation
+currently has low priority, with waits from a few minutes to about an hour for small
+jobs, while small GPU slices with 2 to 8 cores start at once. If CPU-only stays the
+regime for claims, validation wall time will often be dominated by the queue; running
+the CPU-only arms inside GPU-slice jobs without using the GPU is a possible way round
+it, to be tried during calibration.
+
 Open points the calibration must settle: whether `main` runs at N = 500 and 1000 at
 all, and in how much memory (if it does not, those strata start as recorded failures
 and become the first complexity targets); whether the GPU regime on H100 slices is
-worth running at the validation tier or only at milestones; whether 12 instances per
-stratum and 2 seeds give enough power for the minimum effects proposed.
+worth running at the validation tier or only at milestones; the per-instance spread
+of paired differences at each size and budget (only N = 100 at 1,000 iterations is
+known), which fixes the block sizes; and how much of the spread is between seeds on
+one instance, which decides between more seeds and more instances.
 
 **Promotion.** T0 must pass to run T1. T1 must not be clearly worse to run T2. T2 must
 show the predicted direction to request T3. T3 decides. A T3 keep goes to the re-run.
