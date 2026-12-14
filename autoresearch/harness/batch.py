@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,12 @@ PROTECTED = ("autoresearch/", "dataset/", "model/cvrp/", "model/vrptw/")
 MIN_EFFECT_PP = 0.15
 MARGIN_PP = 0.15
 RETRY_LIMIT = 3
+# Lines a candidate adds that need a human look before any keep: full solver calls,
+# extra processes, file or network access outside the working directory. Easy to evade
+# on purpose; it catches the obvious cases and makes them visible in the ledger.
+AUDIT_PATTERNS = [r"from\s+pyvrp\s+import\s+.*\bsolve\b", r"pyvrp\.solve", r"GeneticAlgorithm",
+                  r"\bsubprocess\b", r"os\.fork", r"\bmultiprocessing\b", r"setsid", r"\bglob\b",
+                  r"\.sol\b", r"BestObj", r"\bsocket\b", r"urllib|requests\.", r"os\.environ", r"\.\./"]
 
 # Mac tiers, CPU-time budgets in seconds per instance, by N.
 TIERS = {
@@ -59,7 +66,10 @@ def arm_info(spec: str, base_commit: str = None):
         fork = git(path, "merge-base", base_commit, "HEAD") if base_commit else commit
         changed = git(path, "diff", "--name-only", fork, "HEAD").splitlines()
         touched = [f for f in changed if f.startswith(PROTECTED)]
-        return {"kind": kind, "path": path, "commit": commit, "dirty": bool(dirty), "protected_touched": touched,
+        added = [l[1:] for l in git(path, "diff", "-U0", fork, "HEAD").splitlines()
+                 if l.startswith("+") and not l.startswith("+++")]
+        flags = sorted({pat for pat in AUDIT_PATTERNS for l in added if re.search(pat, l)})
+        return {"audit_flags": flags, "kind": kind, "path": path, "commit": commit, "dirty": bool(dirty), "protected_touched": touched,
                 "fork_point": fork, "behind_baseline": bool(base_commit) and fork != base_commit,
                 "changed_files": changed}
     if kind in ("hgs", "alns"):
@@ -208,7 +218,8 @@ def main():
         moved.append("harness")
     dups = [r for r in results if r["arm"].endswith("#dup")]
     results = [r for r in results if not r["arm"].endswith("#dup")]
-    summary = summarise(results, items, names, a.metric, tier["decides"], a.tier)
+    summary = summarise(results, items, names, a.metric, tier["decides"], a.tier,
+                        {n: arms[n].get("audit_flags", []) for n in names})
     for n in names:
         nondet = [d["item"][:8] for d in dups if d["arm"] == n + "#dup" and not same_path(d, results, n)]
         summary["arms"][n]["nondeterministic_items"] = nondet
@@ -260,7 +271,8 @@ def per_item(results, names, metric):
     return agg
 
 
-def summarise(results, items, names, metric, decides, tier_name):
+def summarise(results, items, names, metric, decides, tier_name, audit=None):
+    audit = audit or {}
     strata = {it["id"]: it["stratum"] for it in items}
     s = {"arms": {}, "comparisons": {}}
     for n in names:
@@ -292,12 +304,12 @@ def summarise(results, items, names, metric, decides, tier_name):
                          "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
                          "losses": sum(d > 1e-9 for d in diffs),
                          "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
-        comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name)
+        comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()))
         s["comparisons"][n] = comp
     return s
 
 
-def decide(comp, arm, metric, decides, tier_name):
+def decide(comp, arm, metric, decides, tier_name, flags=()):
     tgt = comp.get(metric)
     other = comp.get("pi" if metric == "gap" else "gap")
     if arm["failures"] or arm["violations"]:
@@ -318,6 +330,8 @@ def decide(comp, arm, metric, decides, tier_name):
     st = tgt["by_stratum"]
     if sum(v < 0 for v in st.values()) * 2 <= len(st):
         return "reject: gain confined to a minority of strata"
+    if flags:
+        return f"hold: keep rule met, but the diff needs an audit ({len(flags)} flags)"
     return "keep (pending independent re-run)"
 
 
@@ -345,6 +359,8 @@ def report(ledger, results, split, names):
                       f"W/T/L {x['wins']}/{x['ties']}/{x['losses']}  wilcoxon p {x['wilcoxon_p']:.3f}")
                 print("        by stratum: " + ", ".join(f"{k} {v:+.3f}" for k, v in x["by_stratum"].items()))
         print(f"    decision: {c['decision']}")
+        if ledger["arms"][n].get("audit_flags"):
+            print(f"    audit flags in the diff: {ledger['arms'][n]['audit_flags']}")
     if split == "dev":
         print("  per instance (gap pp, seeds averaged):")
         pi = per_item(results, names, "gap")
