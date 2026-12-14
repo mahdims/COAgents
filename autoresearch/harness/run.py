@@ -81,14 +81,26 @@ def _tree(proc: psutil.Process) -> typing.List[psutil.Process]:
     return out
 
 
-def _escaped(t_start: float, home: str, tree_pids) -> typing.List[psutil.Process]:
+def _escaped(t_start: float, home: str, root: typing.Optional[int]) -> typing.List[psutil.Process]:
     """Processes started during the run, outside its tree, that carry its HOME: work that
-    left the process tree (double fork, setsid) and so escapes CPU accounting and the kill."""
+    left the process tree (double fork, setsid) and so escapes CPU accounting and the kill.
+    The tree is taken from the same fresh snapshot as the scan, so a child started just
+    now is not mistaken for an escaped one. root=None: every process counts (after the
+    solver's group was killed, anything left with its HOME escaped)."""
     found = []
     with _PS_LOCK:
-        pids = [pid for pid, _ in _pid_ppid()]
-    for pid in pids:
-        if pid in tree_pids:
+        snap = _pid_ppid()
+    kids = {}
+    for pid, ppid in snap:
+        kids.setdefault(ppid, []).append(pid)
+    inside, todo = set(), [root] if root is not None else []
+    while todo:
+        pid = todo.pop()
+        if pid not in inside:
+            inside.add(pid)
+            todo.extend(kids.get(pid, []))
+    for pid, _ in snap:
+        if pid in inside:
             continue
         try:
             if os.stat(f"/proc/{pid}").st_uid != os.getuid():   # only our own processes
@@ -189,7 +201,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         clock = cpu if mode == "cpu" else wall
         if wall >= next_scan:
             next_scan = wall + 1.0
-            for p in _escaped(t0_epoch, home, {q.pid for q in procs}):
+            for p in _escaped(t0_epoch, home, proc.pid):
                 escaped[p.pid] = p
         poll_incumbent(min(clock, budget), wall, cpu)
         if proc.poll() is not None:
@@ -207,7 +219,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         except ProcessLookupError:
             pass
         proc.wait()
-    for p in _escaped(t0_epoch, home, set()):
+    for p in _escaped(t0_epoch, home, None):
         escaped[p.pid] = p
     for p in escaped.values():
         try:
