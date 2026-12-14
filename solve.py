@@ -86,6 +86,7 @@ def main():
     alg.setIterLimit(sys.maxsize)
     alg.setSeed(args.seed)
     alg.setOutput(False)
+    alg.moveInputActiveOnly = True
     alg.solve(verbose=False)
 
 

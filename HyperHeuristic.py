@@ -72,6 +72,9 @@ class HyperHeuristic(Algorithm):
         self.temperature = 2
         self.maxPSGsamples = 32 # This is the maximal number of samples in history
         self.maxPSGsolutions = 96 # This is the maximal number of nodes in one search graph
+        # Give the move network only the active basin (its predictions for older basins are
+        # masked anyway). Not output-identical with the released weights, so off by default.
+        self.moveInputActiveOnly = False
         self.focusePeriod  = 2
         self.alwaysAccept = True
         ## The ML related parameter
@@ -236,7 +239,7 @@ class HyperHeuristic(Algorithm):
     # Type either "PSG2" or "PSG3"
     def predictMove(self, type : str = "PSG3") -> typing.Tuple[ int, int ] :
         assert type.lower() == "PSG2".lower() or type.lower() == "PSG3".lower() , "unknown predict move type, should be either PSG2 or PSG3"
-        psg3 = self.history.sample()
+        psg3 = self.history.sample(1) if self.moveInputActiveOnly else self.history.sample()
         local_area = psg3.n[:-1].sum()
 
         # Perform inference
