@@ -42,6 +42,9 @@ def write_incumbent(out_dir: str, routes) -> None:
     with open(tmp, "w") as f:
         json.dump({"routes": routes, "n": _N_WRITES[0]}, f)
     os.replace(tmp, os.path.join(out_dir, "incumbent.json"))
+    # Full sequence of improvements, for the harness's repeatability check only.
+    with open(os.path.join(out_dir, "trace.jsonl"), "a") as f:
+        f.write(json.dumps({"n": _N_WRITES[0], "routes": routes}) + "\n")
 
 
 def main():

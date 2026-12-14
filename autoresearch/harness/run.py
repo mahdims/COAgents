@@ -176,6 +176,18 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         final = {"cost": v.cost, "feasible": v.feasible, "routes": v.n_routes}
         errors = v.errors[:5]
 
+    trace = []   # the solver's own list of improvements; used only to check repeatability
+    try:
+        with open(os.path.join(out, "trace.jsonl")) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    trace.append(round(checker.check(inst, _ints(rec["routes"])).cost, 6))
+                except (ValueError, KeyError, TypeError):
+                    break
+    except OSError:
+        pass
+
     violations = []
     if killed_by == "wall_backstop":
         violations.append("wall_backstop")
@@ -194,7 +206,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
             tail = f.read().decode("utf8", "replace")
     if not keep:
         shutil.rmtree(work, ignore_errors=True)
-    return {"final": final, "errors": errors, "curve": curve, "n_writes": len(writes),
+    return {"final": final, "errors": errors, "curve": curve, "n_writes": len(writes), "trace": trace,
             "n_infeasible_writes": n_infeasible, "cpu": round(cpu, 2), "wall": round(wall, 2),
             "peak_rss_mb": round(peak_rss / 2 ** 20, 1), "max_threads": max_threads, "max_procs": max_procs,
             "ended": killed_by, "returncode": proc.returncode, "violations": violations, "log_tail": tail,

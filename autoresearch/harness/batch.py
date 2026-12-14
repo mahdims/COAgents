@@ -208,7 +208,7 @@ def main():
                    "gap": stats.gap_pp(fin["cost"], it["ref"]) if ok else None,
                    "pi": stats.primal_integral_pp(r["curve"], it["ref"], budget),
                    **{k2: r[k2] for k2 in ("cpu", "wall", "peak_rss_mb", "max_threads", "max_procs", "n_writes",
-                                           "n_infeasible_writes", "ended", "violations", "errors", "log_tail")},
+                                           "n_infeasible_writes", "trace", "ended", "violations", "errors", "log_tail")},
                    "curve": r["curve"]}
             raw.write(json.dumps(rec) + "\n")
             raw.flush()
@@ -257,6 +257,9 @@ def same_path(dup, results, arm):
     solver's improvement counter "n" when present (polling can skip writes); without
     it, falls back to comparing the observed cost sequences as prefixes."""
     orig = next(r for r in results if r["arm"] == arm and r["item"] == dup["item"] and r["rep"] == dup["rep"])
+    if orig.get("trace") and dup.get("trace"):   # full sequences written by the solver
+        k = min(len(orig["trace"]), len(dup["trace"]))
+        return orig["trace"][:k] == dup["trace"][:k]
     if all(p.get("n") is not None for p in orig["curve"] + dup["curve"]):
         x = {p["n"]: round(p["cost"], 6) for p in orig["curve"]}
         y = {p["n"]: round(p["cost"], 6) for p in dup["curve"]}
