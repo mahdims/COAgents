@@ -199,3 +199,10 @@ Paired search on the 200 MVMoE VRPTW-100 test instances, 200 iterations, one CPU
 | fine-tuned jump | 6.03 % | -0.03 pts | [-0.26, +0.20] | 97 / 100 | yes |
 
 So a short fine-tune does not degrade search; neither arm shows a significant gain.
+
+Caveat on the jump results: the corpus above was built before a fix to `psg_jump.alns_chain`.
+ALNSLocal keeps a reference to the initial solution and copies each improvement into it, so the
+root of every chain was the final best solution rather than the start. The first transition of
+each chain therefore did not match what inference embeds. The jump label check, the jump
+fine-tune and its search arm above used those chains; they are being rerun on a regenerated corpus.
+The move labels do not use ALNS chains and are not affected.

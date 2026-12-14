@@ -23,13 +23,16 @@ def alns_chain(inst, start, iters: int, seed: int, ref_routes, problem: str, enc
     alg.setSeed(seed)
     alg.setIterLimit(iters)
     alg.setTimeLimit(float("inf"))
+    # ALNSLocal keeps a reference to the initial solution and copies every improvement into it,
+    # so snapshot the start first; the chain root must be the solution inference actually embeds.
+    start_copy = common.copy_solution(start, random.Random(seed))
     alg.setInitalSol(start)
     alg.setOutput(False)
     with contextlib.redirect_stdout(io.StringIO()):
         alg.solve()
     ref_arcs, ref_edges = common.arcs(ref_routes), common.edges(ref_routes)
     metric = 1 if common.default_metric(problem) == "undirected" else 0
-    sols = [start] + [list(item[3].values())[0] for item in alg.history]
+    sols = [start_copy] + [list(item[3].values())[0] for item in alg.history]
     moves = [-1] + [int(item[2][2]) for item in alg.history]
     n = len(sols)
     return Graph("jump", np.arange(-1, n - 1), np.asarray(moves),
