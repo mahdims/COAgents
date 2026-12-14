@@ -221,3 +221,34 @@ root of every chain was the final best solution rather than the start. The first
 each chain therefore did not match what inference embeds. The jump label check, the jump
 fine-tune and its search arm above used those chains; they are being rerun on a regenerated corpus.
 The move labels do not use ALNS chains and are not affected.
+
+## 9. Rollout labels (`training/core/rollout.py`)
+
+The single label generator for the shared modules (plan `docs/ideas/shared-modules-plan.md`
+section 4; schema owned by shared-modules, handoff 2026-12-14). It calls only the problem
+adapter of `problems/base.py` (`new_solution`, `set_rng`, `copy_into`, `apply_move`, `embed`,
+and `search_key`, `descent_moves`, `cost_scale` when present) and imports nothing problem-specific.
+
+- `State`: one basin prefix at one moment of a run: source tag (`jump_landing`, `sweep_end`,
+  `warm_start`, `perturbed_reference`), incumbent key, run id, position, and the basin's
+  solutions with parent and move.
+- `label_state` expands the newest solution and `expand - 1` others at random, and returns a
+  corpus `Graph` of kind `rollout`: `dist` is the search key, `best_move` the move with the lowest
+  key after descent (`n_moves` where not expanded), and `extra` holds, per solution and move,
+  `changed`, `key_after_move`, `key_after_descent`, `price` (CPU seconds of the move call) and
+  `seed`, plus `expanded`, `moves_to_basin_min`, and the per-state `basin_final_min`,
+  `incumbent_key`, `cost_scale`, `run_id`, `position`, `source` (index into `SOURCES`).
+- Seed of a (solution, move) pair: 63 bits of BLAKE2b over the solution code and the move id.
+  The move runs with that seed for the solution's generator and NumPy's global one, so labels
+  are reproducible (checked: two runs give identical arrays apart from `price`).
+- Descent: one first-improvement sweep over `adapter.descent_moves()` in the order given,
+  default every move in id order. `descent_spec(adapter)` returns what goes in the manifest.
+  Neither adapter on main declares `descent_moves` yet, so job shop currently descends with the
+  long tabu included.
+- Leave label: by default the basin's final minimum is taken from the recorded prefix; pass
+  `basin_final_min` and `final_min_position` when the basin's continuation is known.
+
+Measured on one core (seven-solution basins, two solutions expanded): VRPTW-100 about 2.9 s per
+expanded solution (19 moves, each followed by a 19-move sweep), job shop 10x5 about 0.15 s.
+Routing is above the plan's 0.5 to 1.5 s estimate. The state sampler (which run, which
+moments) is not part of this module; it comes with the on-policy corpus (card M8).
