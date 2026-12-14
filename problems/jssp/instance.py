@@ -16,7 +16,7 @@ class JSSPInstance :
         (n, m) = times.shape
         for j in range(n) :
             assert sorted(machines[j].tolist()) == list(range(m)) , f"job {j} must visit every machine once"
-        assert (times > 0).all() , "processing times must be positive"
+        assert (times >= 0).all() , "processing times must not be negative (orb07 has a zero)"
         self.name     = name
         self.n        = n
         self.m        = m
@@ -27,7 +27,19 @@ class JSSPInstance :
         np.add.at(machine_load, machines.ravel(), times.ravel())
         self.lower_bound = int(max(times.sum(axis=1).max(), machine_load.max()))
         # Remaining work of each job from its k-th operation on (MWKR)
-        self.work_remaining = np.cumsum(times[:, ::-1], axis=1)[:, ::-1]
+        self.work_remaining = np.ascontiguousarray(np.cumsum(times[:, ::-1], axis=1)[:, ::-1])
+        # Flat views by operation id, and the operation of job j on machine i
+        self.p    = np.ascontiguousarray(times.ravel())
+        self.mach = np.ascontiguousarray(machines.ravel())
+        self.op_id = np.empty((m, n), dtype=np.int64)
+        for j in range(n) :
+            self.op_id[machines[j], j] = j * m + np.arange(m)
+
+    def op_rank(self, sequence : np.ndarray) -> np.ndarray :
+        """Rank of every operation in its machine's sequence."""
+        rank = np.empty(self.n * self.m, dtype=np.int64)
+        rank[self.op_id[np.arange(self.m)[:, None], sequence]] = np.arange(self.n)[None, :]
+        return rank
 
     def info(self) -> str :
         return f"Job shop instance {self.name}: {self.n} jobs x {self.m} machines, lower bound {self.lower_bound}"
@@ -44,8 +56,9 @@ def generate_taillard(n : int, m : int, seed : int, low : int = 1, high : int = 
 
 
 def _numbers(path : str) -> typing.List[ int ] :
+    # Lines starting with '#' are comments (JSPLIB headers)
     with open(path) as f :
-        return [int(x) for x in f.read().split()]
+        return [int(x) for line in f if not line.lstrip().startswith("#") for x in line.split()]
 
 
 def read_taillard(path : str) -> JSSPInstance :
