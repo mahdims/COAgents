@@ -11,6 +11,10 @@ result to the basin. Controllers differ only in how they pick the move:
                CPU second of each move, with a floor
     bandit     UCB1 on the same reward
     only:<k>   move k alone (each move's own strength)
+    oracle     one-step oracle: applies every move to the node and keeps the
+               best result (ties at random); all calls count against the budget
+    oracle-free  the same, but only the kept move's CPU counts: an upper bound
+               for any move choice that looks one step ahead
 
 The jump is the kick (default) or the frozen SLIM proposer (--jump slim).
 
@@ -61,7 +65,7 @@ class Controller :
 
     def pick(self) -> int :
         if self.kind.startswith("only:") : return int(self.kind.split(":")[1])
-        if self.kind == "random" : return self.rng.randrange(self.n)
+        if self.kind in ("random", "oracle", "oracle-free") : return self.rng.randrange(self.n)
         untried = np.flatnonzero(self.count == 0)
         if len(untried) : return int(untried[0])
         mean = self.reward / self.count
@@ -80,6 +84,19 @@ class Controller :
         self.reward[move] += max(gain, 0.) / max(seconds, 1e-4)
 
 
+def best_move(adapter, node, rng : random.Random) :
+    """Every move applied to a copy of node: (best move, its result, its CPU,
+    CPU of the others). Each move gets its own random stream, drawn up front."""
+    seeds = [rng.getrandbits(32) for _ in range(adapter.n_moves)] ; results = []
+    for move in range(adapter.n_moves) :
+        sol = node.copy() ; adapter._rng = random.Random(seeds[move])
+        t = time.process_time() ; adapter.apply_move(move, sol) ; dt = time.process_time() - t
+        results.append((sol.makespan, rng.random(), move, sol, dt))
+    adapter._rng = rng
+    (_, _, move, sol, dt) = min(results, key=lambda r : r[:2])
+    return (move, sol, dt, sum(r[4] for r in results) - dt)
+
+
 def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_kind : str = "kick") -> dict :
     gen = corpus.parse_name(instance_path)
     inst = generate_taillard(*gen) if gen else read_orlib(instance_path)
@@ -89,14 +106,18 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
     start = adapter.new_solution(rng) ; adapter.initial_solution(start)
     basin = [start] ; best = start.copy() ; since_best = 0
     calls = np.zeros(adapter.n_moves, dtype=np.int64) ; cpu = np.zeros(adapter.n_moves)
-    trace = [(0., best.makespan)] ; t0 = time.process_time() ; steps = 0 ; jumps = 0
-    while time.process_time() - t0 < seconds :
+    trace = [(0., best.makespan)] ; t0 = time.process_time() ; steps = 0 ; jumps = 0 ; uncharged = 0.
+    while time.process_time() - t0 - uncharged < seconds :
         if since_best >= STAGNATION or len(basin) >= BASIN_CAP :
             (sol, _) = jump.jump(None, best.sequence.ravel(), steps, jumps, rng)
             basin = [sol] ; since_best = 0 ; jumps += 1
         node = basin[rng.randrange(len(basin))]
-        move = ctrl.pick() ; sol = node.copy()
-        t = time.process_time() ; adapter.apply_move(move, sol) ; dt = time.process_time() - t
+        if kind.startswith("oracle") :
+            (move, sol, dt, others) = best_move(adapter, node, rng)
+            if kind == "oracle-free" : uncharged += others
+        else :
+            move = ctrl.pick() ; sol = node.copy()
+            t = time.process_time() ; adapter.apply_move(move, sol) ; dt = time.process_time() - t
         calls[move] += 1 ; cpu[move] += dt ; steps += 1
         ctrl.update(move, (node.makespan - sol.makespan) / node.makespan, dt)
         basin.append(sol)
@@ -105,14 +126,15 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
         else :
             since_best += 1
     assert adapter.is_feasible(best)
+    seconds_used = time.process_time() - t0
     return {"instance" : inst.name if gen else os.path.basename(instance_path)[:-4], "lower" : inst.lower_bound, "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind,
             "start" : start.makespan, "best" : best.makespan, "steps" : steps, "jumps" : jumps,
-            "calls" : calls.tolist(), "cpu" : cpu.round(3).tolist(), "trace" : trace}
+            "calls" : calls.tolist(), "cpu" : cpu.round(3).tolist(), "trace" : trace, "cpu_total" : round(seconds_used, 3)}
 
 
 def cmd_run(a) -> None :
     kinds = a.controllers or (["random", "roulette", "bandit"] + [f"only:{k}" for k in range(len(MOVE_NAMES))])
-    valid = {"random", "roulette", "bandit"} | {f"only:{k}" for k in range(len(MOVE_NAMES))}
+    valid = {"random", "roulette", "bandit", "oracle", "oracle-free"} | {f"only:{k}" for k in range(len(MOVE_NAMES))}
     unknown = [k for k in kinds if k not in valid]
     if unknown :
         sys.exit(f"unknown controllers {unknown}; choose from {sorted(valid)}")
