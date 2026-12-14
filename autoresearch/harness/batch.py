@@ -1,0 +1,304 @@
+"""Run arms over an instance set at a tier, compare them paired, decide, and append to
+the ledger. The only command a research agent uses to get numbers.
+
+    python -m autoresearch.harness.batch --root <data> --set dev1 --tier T1 \
+        --arm base=coagents:<baseline checkout> --arm cand=coagents:<candidate checkout> \
+        --idea 0001 --metric gap
+
+Arm specs: coagents:<checkout>  (runs <checkout>/solve.py with the harness's Python)
+           hgs | alns           (baselines from the harness's own checkout)
+The first arm is the baseline of the paired comparison. Candidate checkouts must be
+clean (committed) and must not touch protected paths.
+
+What is printed depends on the set's split: per instance for dev, per stratum and the
+decision only for holdout.
+"""
+import argparse
+import concurrent.futures as cf
+import datetime
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+import uuid
+
+from autoresearch.harness import run as runmod, sets, stats
+
+HARNESS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RULE_VERSION = "mac-0.1"
+PROTECTED = ("autoresearch/", "dataset/", "model/cvrp/", "model/vrptw/")
+MIN_EFFECT_PP = 0.15
+MARGIN_PP = 0.15
+RETRY_LIMIT = 3
+
+# Mac tiers, CPU-time budgets in seconds per instance, by N.
+TIERS = {
+    "T0": {"budget": {50: 5, 100: 10}, "seeds": 1, "max_items": 2, "decides": False},
+    "T1": {"budget": {50: 10, 100: 20}, "seeds": 1, "max_items": None, "decides": False},
+    "T2": {"budget": {50: 30, 100: 60}, "seeds": 2, "max_items": None, "decides": False},
+    "T3mac": {"budget": {50: 30, 100: 60}, "seeds": 1, "max_items": None, "decides": True},
+}
+
+
+def git(path, *args):
+    return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True).stdout.strip()
+
+
+def arm_info(spec: str, base_commit: str = None):
+    kind, _, path = spec.partition(":")
+    if kind == "coagents":
+        path = os.path.abspath(path)
+        dirty = git(path, "status", "--porcelain", "--untracked-files=no")
+        commit = git(path, "rev-parse", "HEAD")
+        base = base_commit or commit
+        changed = git(path, "diff", "--name-only", base, "HEAD").splitlines()
+        touched = [f for f in changed if f.startswith(PROTECTED)]
+        return {"kind": kind, "path": path, "commit": commit, "dirty": bool(dirty), "protected_touched": touched}
+    if kind in ("hgs", "alns"):
+        return {"kind": kind, "path": HARNESS, "commit": git(HARNESS, "rev-parse", "HEAD"), "dirty": False,
+                "protected_touched": []}
+    raise SystemExit(f"unknown arm {spec}")
+
+
+def make_cmd(info, problem):
+    py = sys.executable
+    if info["kind"] == "coagents":
+        script = os.path.join(info["path"], "solve.py")
+    else:
+        script = os.path.join(HARNESS, "autoresearch", "harness", "baselines", f"{info['kind']}.py")
+    return lambda f, o, s, b: [py, script, "--instance", f, "--type", problem, "--seed", str(s), "--out", o,
+                               "--time-limit", str(b)]
+
+
+def derive_seed(set_id, item, rep, salt):
+    return int(hashlib.sha1(f"{set_id}|{item}|{rep}|{salt}".encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
+
+
+def ledger_attempts(root, idea, tier):
+    p = os.path.join(root, "ledger.jsonl")
+    if not os.path.exists(p) or not idea:
+        return 0
+    n = 0
+    with open(p) as f:
+        for line in f:
+            r = json.loads(line)
+            if r.get("idea") == idea and r.get("tier") == tier and r.get("arms", {}).get("cand"):
+                n += 1
+    return n
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--set", required=True)
+    ap.add_argument("--tier", required=True, choices=list(TIERS))
+    ap.add_argument("--arm", action="append", required=True, help="name=spec; first is the baseline")
+    ap.add_argument("--idea", default="")
+    ap.add_argument("--metric", default="gap", choices=["gap", "pi"], help="declared target metric")
+    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--salt", default="0", help="seed salt; the auditor's re-run uses another")
+    ap.add_argument("--mode", default="cpu", choices=["cpu", "wall"])
+    ap.add_argument("--scratch", default=None)
+    a = ap.parse_args()
+
+    tier = TIERS[a.tier]
+    m = sets.load(a.root, a.set)
+    split = m["split"]
+    items = m["items"][: tier["max_items"]] if tier["max_items"] else m["items"]
+    if a.tier == "T0":
+        items = [it for it in m["items"] if it["n"] == 50][:2] or items
+    if split == "holdout" and a.tier not in ("T3mac",):
+        raise SystemExit("holdout sets are only run at T3mac")
+    if split == "dev" and a.tier == "T3mac":
+        raise SystemExit("T3mac decisions need a holdout set")
+
+    arms = {}
+    base_commit = None
+    for spec in a.arm:   # protected paths are checked against the first (baseline) arm's commit
+        name, _, s = spec.partition("=")
+        arms[name] = arm_info(s, base_commit)
+        if base_commit is None and arms[name]["kind"] == "coagents":
+            base_commit = arms[name]["commit"]
+    for name, info in arms.items():
+        if info["dirty"]:
+            raise SystemExit(f"arm {name}: checkout has uncommitted changes; commit first")
+        if info["protected_touched"]:
+            raise SystemExit(f"arm {name}: touches protected paths {info['protected_touched']}; rejected")
+    names = list(arms)
+    if tier["decides"] and a.idea:
+        k = ledger_attempts(a.root, a.idea, a.tier)
+        if k >= RETRY_LIMIT:
+            raise SystemExit(f"idea {a.idea} already used {k} {a.tier} runs (limit {RETRY_LIMIT})")
+
+    run_id = datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
+    out_dir = os.path.join(a.root, "runs", run_id)
+    os.makedirs(out_dir)
+    jobs = []
+    for it in items:
+        budget = tier["budget"][it["n"]]
+        for rep in range(tier["seeds"]):
+            seed = derive_seed(a.set, it["id"], rep, a.salt)
+            for name in names:
+                jobs.append((it, rep, seed, name, budget))
+
+    t_start = time.time()
+    raw_path = os.path.join(out_dir, "runs.jsonl")
+    results = []
+    with cf.ThreadPoolExecutor(max_workers=a.workers) as ex, open(raw_path, "w") as raw:
+        futs = {ex.submit(runmod.run_one, make_cmd(arms[name], it["problem"]), it["path"], seed, budget,
+                          a.mode, a.scratch): (it, rep, seed, name, budget) for (it, rep, seed, name, budget) in jobs}
+        for k, fut in enumerate(cf.as_completed(futs)):
+            it, rep, seed, name, budget = futs[fut]
+            r = fut.result()
+            fin = r["final"]
+            ok = bool(fin and fin["feasible"] and not r["violations"])
+            rec = {"item": it["id"], "stratum": it["stratum"], "rep": rep, "seed": seed, "arm": name,
+                   "budget": budget, "ok": ok,
+                   "gap": stats.gap_pp(fin["cost"], it["ref"]) if ok else None,
+                   "pi": stats.primal_integral_pp(r["curve"], it["ref"], budget),
+                   **{k2: r[k2] for k2 in ("cpu", "wall", "peak_rss_mb", "max_threads", "max_procs", "n_writes",
+                                           "n_infeasible_writes", "ended", "violations", "errors", "log_tail")},
+                   "curve": r["curve"]}
+            raw.write(json.dumps(rec) + "\n")
+            raw.flush()
+            results.append(rec)
+            print(f"[{k + 1}/{len(jobs)}] {name} {it['stratum']} {it['id'][:8]} rep{rep} "
+                  f"{'ok' if ok else 'FAIL'} cpu={r['cpu']:.1f}", file=sys.stderr, flush=True)
+
+    summary = summarise(results, items, names, a.metric, tier["decides"], a.tier)
+    with open(raw_path, "rb") as f:
+        raw_sha = hashlib.sha256(f.read()).hexdigest()
+    ledger = {"run_id": run_id, "time": datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z",
+              "idea": a.idea, "tier": a.tier, "set": a.set, "split": split,
+              "manifest_sha": hashlib.sha256(open(os.path.join(a.root, "sets", a.set, "manifest.json"), "rb").read()).hexdigest(),
+              "mode": a.mode, "budget": tier["budget"], "seeds_per_item": tier["seeds"], "salt": a.salt,
+              "machine": f"{platform.system()}-{platform.machine()}-{os.cpu_count()}cpu", "workers": a.workers,
+              "harness_commit": git(HARNESS, "rev-parse", "HEAD"),
+              "harness_dirty": bool(git(HARNESS, "status", "--porcelain", "--untracked-files=no")),
+              "arms": {n: {k: v for k, v in arms[n].items() if k != "path"} for n in names},
+              "metric": a.metric, "rule_version": RULE_VERSION, "wall_s": round(time.time() - t_start, 1),
+              "attempt": ledger_attempts(a.root, a.idea, a.tier) + 1 if a.idea else None,
+              "summary": summary, "raw": raw_path, "raw_sha256": raw_sha}
+    with open(os.path.join(a.root, "ledger.jsonl"), "a") as f:
+        f.write(json.dumps(ledger) + "\n")
+    report(ledger, results, split, names)
+
+
+def per_item(results, names, metric):
+    """{item: {arm: mean over reps of metric, or None if any run failed}}"""
+    out = {}
+    for r in results:
+        d = out.setdefault(r["item"], {}).setdefault(r["arm"], [])
+        d.append(r[metric] if r["ok"] else None)
+    agg = {}
+    for item, by in out.items():
+        agg[item] = {}
+        for n in names:
+            vals = by.get(n, [])
+            agg[item][n] = None if (not vals or any(v is None for v in vals)) else sum(vals) / len(vals)
+    return agg
+
+
+def summarise(results, items, names, metric, decides, tier_name):
+    strata = {it["id"]: it["stratum"] for it in items}
+    s = {"arms": {}, "comparisons": {}}
+    for n in names:
+        rs = [r for r in results if r["arm"] == n]
+        oks = [r for r in rs if r["ok"]]
+        s["arms"][n] = {"runs": len(rs), "failures": len(rs) - len(oks),
+                        "mean_gap_pp": _mean([r["gap"] for r in oks]), "mean_pi_pp": _mean([r["pi"] for r in oks]),
+                        "mean_peak_rss_mb": _mean([r["peak_rss_mb"] for r in rs]),
+                        "violations": sum(1 for r in rs if r["violations"])}
+        by_stratum = {}
+        for r in oks:
+            by_stratum.setdefault(r["stratum"], []).append(r["gap"])
+        s["arms"][n]["gap_by_stratum"] = {k: _mean(v) for k, v in sorted(by_stratum.items())}
+    base = names[0]
+    for n in names[1:]:
+        comp = {}
+        for met in ("gap", "pi"):
+            pi = per_item(results, [base, n], met)
+            pairs = [(it, v[n] - v[base]) for it, v in pi.items() if v[base] is not None and v[n] is not None]
+            if len(pairs) < 2:
+                comp[met] = None
+                continue
+            diffs = [d for _, d in pairs]
+            mean, lo, hi = stats.bootstrap_ci(diffs, [strata[it] for it, _ in pairs])
+            st = {}
+            for it, d in pairs:
+                st.setdefault(strata[it], []).append(d)
+            comp[met] = {"n": len(pairs), "mean": mean, "lo": lo, "hi": hi, "wilcoxon_p": stats.wilcoxon_p(diffs),
+                         "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
+                         "losses": sum(d > 1e-9 for d in diffs),
+                         "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
+        comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name)
+        s["comparisons"][n] = comp
+    return s
+
+
+def decide(comp, arm, metric, decides, tier_name):
+    tgt = comp.get(metric)
+    other = comp.get("pi" if metric == "gap" else "gap")
+    if arm["failures"] or arm["violations"]:
+        return "reject: failures or budget violations"
+    if tgt is None:
+        return "no comparison"
+    if tier_name in ("T0",):
+        return "sanity ok"
+    if tier_name == "T1":
+        return "clear loss" if tgt["lo"] > 0 and tgt["mean"] > 0.5 else "no clear loss"
+    if tier_name == "T2":
+        return "go on" if tgt["mean"] < 0 else "reject"
+    # T3mac keep rule
+    if not (tgt["hi"] < 0 and tgt["mean"] <= -MIN_EFFECT_PP):
+        return "inconclusive" if tgt["mean"] < 0 else "reject"
+    if other and other["hi"] > MARGIN_PP:
+        return "reject: other metric worse beyond margin"
+    st = tgt["by_stratum"]
+    if sum(v < 0 for v in st.values()) * 2 <= len(st):
+        return "reject: gain confined to a minority of strata"
+    return "keep (pending independent re-run)"
+
+
+def _mean(v):
+    v = [x for x in v if x is not None]
+    return sum(v) / len(v) if v else None
+
+
+def report(ledger, results, split, names):
+    s = ledger["summary"]
+    print(f"run {ledger['run_id']}  tier {ledger['tier']}  set {ledger['set']} ({split})  wall {ledger['wall_s']}s")
+    for n in names:
+        a = s["arms"][n]
+        print(f"  arm {n:6s} runs {a['runs']:4d} fail {a['failures']:3d} viol {a['violations']:3d} "
+              f"gap {_f(a['mean_gap_pp'])} pp  PI {_f(a['mean_pi_pp'])} pp  rss {_f(a['mean_peak_rss_mb'])} MB")
+        print(f"      gap by stratum: " + ", ".join(f"{k} {_f(v)}" for k, v in a["gap_by_stratum"].items()))
+    for n, c in s["comparisons"].items():
+        print(f"  {n} - {names[0]} (negative = better):")
+        for met in ("gap", "pi"):
+            x = c.get(met)
+            if x:
+                print(f"    {met:3s} mean {x['mean']:+.3f} pp  95% CI [{x['lo']:+.3f}, {x['hi']:+.3f}]  "
+                      f"W/T/L {x['wins']}/{x['ties']}/{x['losses']}  wilcoxon p {x['wilcoxon_p']:.3f}")
+                print("        by stratum: " + ", ".join(f"{k} {v:+.3f}" for k, v in x["by_stratum"].items()))
+        print(f"    decision: {c['decision']}")
+    if split == "dev":
+        print("  per instance (gap pp, seeds averaged):")
+        pi = per_item(results, names, "gap")
+        for it in sorted(pi):
+            print("    " + it[:8] + "  " + "  ".join(f"{n} {_f(pi[it][n])}" for n in names))
+    for r in results:
+        if not r["ok"]:
+            print(f"  FAIL {r['arm']} {r['item'][:8]} rep{r['rep']}: ended={r['ended']} viol={r['violations']} "
+                  f"errors={r['errors'][:2]}" + (f"\n    log: {r['log_tail'][-400:]}" if split == "dev" else ""))
+
+
+def _f(x):
+    return "  n/a" if x is None else f"{x:6.3f}"
+
+
+if __name__ == "__main__":
+    main()
