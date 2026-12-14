@@ -3,7 +3,7 @@
 - Id: 0002
 - Date: 2026-12-13
 - Author role: ideator
-- Status: proposed
+- Status: approved (positive control)
 - Axis: time (iterations per CPU-second), judged on quality at a fixed CPU budget
 - Change class: B. It is not output-identical with the released weights, because of the pooling index in `simple_normalized_aggregation` (docs/results/inference-speed.md, finding 1).
 - Layer: core. It changes which part of the search history the move network is given, and uses no problem terms.
@@ -52,3 +52,12 @@ The attribute defaults to off, and the candidate's `solve.py` turns it on.
 ## Keep rule (fixed before the run)
 
 Design section 7.6, metric `gap`, minimum effect 0.15 pp, margin 0.15 pp on `pi`. Card 0001 adds chains to the history, so the two interact. If both are kept, the combination check of design section 4 applies.
+
+## Review (independent reviewer, 2026-12-13): GO, labelled positive control
+
+- The operator's control branch `ar-control/active-basin` measured a T1 gap difference of -0.93 pp, 95 % CI [-1.56, -0.31]. The T1 run of this card is a replication.
+- Scope: the flag covers `predictMove` only. The jump backbone on the active basin and the pooling-index fix are separate ideas.
+- Identity check at T0: the flag-on candidate must follow the same trajectory as `ar-ctl-active-basin` on the same seeds. Run both as arms at T0 against base and compare the printed per-instance gaps; they should match.
+- Predict and report throughput (moves per CPU-second) from the tracer. Predicted: about 2.5x.
+- The real test is T2 and T3mac, with the same direction on CVRP and VRPTW.
+- Refuted if the T3mac gap interval does not exclude zero, or if CVRP and VRPTW differ in direction.

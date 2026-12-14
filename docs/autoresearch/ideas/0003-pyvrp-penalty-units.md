@@ -3,7 +3,7 @@
 - Id: 0003
 - Date: 2026-12-13
 - Author role: ideator
-- Status: proposed
+- Status: approved with revisions
 - Axis: quality (gap at a fixed CPU budget), mainly CVRP
 - Change class: B. It is a bug fix that changes what the moves return.
 - Layer: problem adapter (routing-specific; report its gain separately from core gains)
@@ -57,3 +57,16 @@ The class attribute defaults to off, and the candidate's `solve.py` sets it on b
 ## Keep rule (fixed before the run)
 
 Design section 7.6, metric `gap`, minimum effect 0.15 pp. This is a routing-specific change, so the direction only has to hold on CVRP, with VRPTW as non-inferiority within 0.15 pp. Its gain is reported as a problem-specific gain.
+
+## Review (independent reviewer, 2026-12-13): GO with revisions
+
+- The defect is confirmed but is narrower than described above. Only the load penalty is wrong.
+  - Demand and capacity reach PyVRP as unscaled integers, while distances are scaled by 1e5.
+  - `constFeas` (`VRPSolution.py:61`) is in unscaled distance units, so one unit of overload costs about 0.024 in distance terms.
+  - `tw_penalty` is already effectively hard, and `dist_penalty` is inert.
+- Change only `load_penalties` (for example `constFeas * SCALE_FACTOR`, or the largest scaled edge times (N + 1)). Leave `tw_penalty` alone. Check int64 headroom at N = 100.
+- The flag also changes the ALNSLocal warm start, because `ALNSLocal.applyHeuristics` uses the same wrappers. Report the cost after the warm start separately.
+- One change per card: no caching of the neighbour lists here.
+- Mechanism gate before the harness: the share of feasible-to-infeasible moves drops to about 0, and the share of improving moves rises. Refuted if the counter drops but the improving share does not rise.
+- The keep rule is not changed for this card (standard rule 4, majority of strata). A CVRP-only gain may fail rule 4 by design.
+- If the checkpoints were trained on trajectories that had this defect, a neutral result makes this a class C candidate (retrain), not a dead idea.
