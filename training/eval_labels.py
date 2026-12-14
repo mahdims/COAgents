@@ -11,9 +11,8 @@ import json
 
 import torch as th
 
-from training import models
+from training import models, registry
 from training.core import checkpoint, corpus, tasks, trainer
-from training.vrp.adapter import VRPAdapter
 
 VARIANTS = [("default", True), ("cost", True), ("directed", True), ("undirected", True), ("directed", False), ("undirected", False)]
 
@@ -21,7 +20,7 @@ VARIANTS = [("default", True), ("cost", True), ("directed", True), ("undirected"
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", choices=["moves", "jump"], required=True)
-    p.add_argument("--problem", choices=["vrptw", "cvrp"], required=True)
+    p.add_argument("--problem", choices=registry.names(), required=True)
     p.add_argument("--heldout", required=True)
     p.add_argument("--models", nargs="+", default=["released", "scratch"])
     p.add_argument("--samples", type=int, default=300)
@@ -30,7 +29,7 @@ def main():
     p.add_argument("--device", default="cuda" if th.cuda.is_available() else "cpu")
     a = p.parse_args()
     device = th.device(a.device)
-    adapter = VRPAdapter(a.problem)
+    adapter = registry.family(a.problem).adapter(a.problem)
     shards = corpus.list_shards(a.heldout)
     variants = VARIANTS[1:] if a.model == "moves" else [("k1", 1), ("k4", 4)]
     results = []
@@ -39,7 +38,7 @@ def main():
         held = trainer.fixed_samples(shards, task, a.seed, a.samples)
         for name in a.models:
             th.manual_seed(0)
-            model = models.build(a.model)
+            model = models.build(a.model, a.problem)
             path = models.released_checkpoint(a.model, a.problem) if name == "released" else (None if name == "scratch" else name)
             if path:
                 checkpoint.load(path, model, weights_only=True)

@@ -67,6 +67,8 @@ class VRPAdapter:
     def concat(blocks: typing.Sequence[Sample]) -> Sample:
         """Concatenate blocks into one sample (same layout as HistoryHH.sample)."""
         hist = HistoryHH(verbose=False)
+        # sample() reads the routing sizes set here (the move count; the code length is not used)
+        hist._init_constants(NUMBER_NODES=int(blocks[0].l))
         hist.extend(blocks)
         return hist.sample()
 
