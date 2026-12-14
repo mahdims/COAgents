@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import typing
 
@@ -29,18 +30,44 @@ THREAD_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
               "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS")
 
 
+# One process table shared by all worker threads. psutil's own children() scans /proc
+# in every thread, which crashed in its C extension with 62 threads on a 192-core node
+# (Fir, psutil 7.2.2) and costs a full scan per poll per run.
+_PS_LOCK = threading.Lock()
+_PS_TABLE = {"t": 0.0, "children": {}}
+
+
+def _children_map() -> dict:
+    with _PS_LOCK:
+        now = time.time()
+        if now - _PS_TABLE["t"] >= POLL / 2:
+            kids = {}
+            for p in psutil.process_iter(["ppid"]):
+                kids.setdefault(p.info["ppid"], []).append(p.pid)
+            _PS_TABLE.update(t=now, children=kids)
+        return _PS_TABLE["children"]
+
+
 def _tree(proc: psutil.Process) -> typing.List[psutil.Process]:
-    try:
-        return [proc] + proc.children(recursive=True)
-    except psutil.Error:
-        return [proc]
+    kids = _children_map()
+    out, todo = [proc], list(kids.get(proc.pid, []))
+    while todo:
+        pid = todo.pop()
+        try:
+            out.append(psutil.Process(pid))
+        except psutil.Error:
+            continue
+        todo.extend(kids.get(pid, []))
+    return out
 
 
 def _escaped(t_start: float, home: str, tree_pids) -> typing.List[psutil.Process]:
     """Processes started during the run, outside its tree, that carry its HOME: work that
     left the process tree (double fork, setsid) and so escapes CPU accounting and the kill."""
     found = []
-    for p in psutil.process_iter(["pid", "create_time"]):
+    with _PS_LOCK:
+        procs = list(psutil.process_iter(["pid", "create_time"]))
+    for p in procs:
         try:
             if p.info["create_time"] < t_start - 1 or p.pid in tree_pids:
                 continue
