@@ -31,11 +31,20 @@ def parse_args():
     return p.parse_args()
 
 
+_N_WRITES = [0]
+
+
 def write_incumbent(out_dir: str, routes) -> None:
+    # "n" counts improvements, so the harness can compare two runs at the same step even
+    # when its polling skips some writes.
+    _N_WRITES[0] += 1
     tmp = os.path.join(out_dir, ".incumbent.tmp")
     with open(tmp, "w") as f:
-        json.dump({"routes": routes}, f)
+        json.dump({"routes": routes, "n": _N_WRITES[0]}, f)
     os.replace(tmp, os.path.join(out_dir, "incumbent.json"))
+    # Full sequence of improvements, for the harness's repeatability check only.
+    with open(os.path.join(out_dir, "trace.jsonl"), "a") as f:
+        f.write(json.dumps({"n": _N_WRITES[0], "routes": routes}) + "\n")
 
 
 def main():

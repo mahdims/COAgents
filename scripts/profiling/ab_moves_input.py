@@ -9,7 +9,8 @@ solution (`repeat_interleave` order), so the pooled vector of one solution mixes
 of all solutions in the sample, including other basins.
 
 Variants (same instances, same seeds, fixed iteration budget, no early stop):
-    stock         unmodified
+    stock         full history, as released
+    default       the solver as it is (active basin through HyperHeuristic.activeBasinOnly)
     active        moves model sees only the active basin, pooling as released
     fixed         full history, pooling index changed to repeat_interleave
     fixed_active  both
@@ -72,6 +73,13 @@ def worker(job):
         t_start[0] = time.perf_counter()
         return solve(self, *args, **kw)
     HHmod.HyperHeuristic.solve = solve_clocked
+    # The solver feeds the active basin by default; stock / fixed restore the full history.
+    init = HHmod.HyperHeuristic.__init__
+    def init_variant(self, *args, **kw):
+        init(self, *args, **kw)
+        self.activeBasinOnly = False
+    if variant != "default":
+        HHmod.HyperHeuristic.__init__ = init_variant
     if variant.endswith("active"):
         full_inference = HHmod.model_inference
         def active_inference(batches, model, device_ids=None):

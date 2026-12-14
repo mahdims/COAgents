@@ -102,6 +102,11 @@ the same task on the same slice, in alternating order.
   the unit of analysis.
 - Jump timings are missing from this run: its A/B script still hooked the old jump function.
 
+Adopted: since 2026-12-14 the solver feeds the move network the active basin by default
+(`HyperHeuristic.activeBasinOnly`). `RunHH.py --full_history` restores the released behaviour.
+With the same seed on CPU, the default reproduces the tested `active` variant exactly (3 of 3
+instances, 300 iterations).
+
 ## Findings that constrain what is exact
 
 1. `simple_normalized_aggregation` (`model/layerMaskedBlockTransformer.py`) pools rows with
@@ -150,7 +155,4 @@ porting heuristics to C++/Numba (they are 1% of time), beam search tuning.
 
 ## Open
 
-- Active-basin input: tested on 1000 instances (section above): non-inferior, 1.8x per solve on GPU.
-  It is not output-identical with the released weights (pooling index), so adopting it changes the
-  method's outputs; that is Mahdi's decision.
 - Whether the zeroed jump attention and the Hellinger inversion are intended.

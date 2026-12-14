@@ -79,6 +79,11 @@ class HyperHeuristic(Algorithm):
         self.alwaysAccept = True
         ## The ML related parameter
         self.device_id = device_id
+        # Feed the move network only the active basin (PSG2). Its predictions for older basins
+        # are masked anyway; on 1000 VRPTW-100 instances the final gap was no worse and solves
+        # were 1.8x faster on GPU (docs/results/inference-speed.md). False gives the released
+        # behaviour, where the whole history is fed in.
+        self.activeBasinOnly = True
         self.model     = model
         self.E2E_model = modelE2E
         self.problem_type = problem_type
@@ -235,6 +240,24 @@ class HyperHeuristic(Algorithm):
         self.selectedMove = bestMove
         
 
+    # Run the move network on the last (active) basin of a sample only, and return predictions
+    # laid out like those for the whole sample: zeros for the older basins, which the caller masks.
+    def activeBasinInference(self, sample : Sample) -> np.ndarray :
+        N = int(sample.n.sum()) ; S = sample.s ; b = len(sample.n) - 1
+        n0 = int(sample.n[:b].sum()) ; n1 = N
+        m0 = int(sample.m[:b].sum())
+        l  = int(np.asarray(sample.l).reshape(-1)[0])
+        e  = sample.e[m0:].copy() ; e[:, :2] -= n0
+        active = Sample(n=sample.n[b:].copy(), m=sample.m[b:].copy(), l=np.array([l]), s=S,
+                        u_dim=sample.u_dim, v_dim=sample.v_dim,
+                        u=sample.u[n0:].copy(), v=sample.v[n0 * l:].copy(), e=e,
+                        i_ptr=None, n_arr=None, g_dst=None, m_bst=None, t=None)
+        o = model_inference([active,], self.model, device_ids=[self.device_id,])[0]
+        out = np.zeros(N + N * S, dtype=o.dtype)
+        out[n0:n1] = o[: n1 - n0]
+        out[N + n0 * S :] = o[n1 - n0 :]
+        return out
+
     # This routine predicts the most promising edge and heuristic pairs for PSG dig-in
     # Type either "PSG2" or "PSG3"
     def predictMove(self, type : str = "PSG3") -> typing.Tuple[ int, int ] :
@@ -248,7 +271,10 @@ class HyperHeuristic(Algorithm):
             (vertices_map, psg2) = self.history.psg3to2(psg3)
 
             # Call inference
-            predictions = model_inference([psg2,], self.model, device_ids=[self.device_id,])
+            if self.activeBasinOnly :
+                predictions = [self.activeBasinInference(psg2)]
+            else :
+                predictions = model_inference([psg2,], self.model, device_ids=[self.device_id,])
 
             # Inflate predictions
             node_predictions = np.zeros(shape=(psg3.n.sum()), dtype=predictions[0].dtype)

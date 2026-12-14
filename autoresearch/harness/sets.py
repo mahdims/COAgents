@@ -41,7 +41,11 @@ def bundled(root: str, set_id: str, split: str, per_stratum: int, offset: int, f
         src = os.path.join(REPO, "dataset", folder)
         best = json.load(open(os.path.join(src, "BestObj.json")))
         names = sorted(best, key=lambda nm: hashlib.sha1(f"{folder}/{nm}".encode()).hexdigest())
-        for nm in names[offset: offset + per_stratum]:
+        picked = names[offset: offset + per_stratum]
+        if len(picked) < per_stratum:
+            shutil.rmtree(dest)
+            raise SystemExit(f"{folder}: only {len(picked)} instances at offset {offset} (asked {per_stratum})")
+        for nm in picked:
             txt = os.path.join(src, f"{nm}.txt")
             inst = checker.parse(txt)
             ref = best[nm]["cost"]

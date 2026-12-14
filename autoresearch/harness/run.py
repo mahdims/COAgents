@@ -116,10 +116,11 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         last_sig = sig
         try:
             with open(inc_path) as f:
-                routes = json.load(f)["routes"]
-        except (OSError, ValueError, KeyError):
+                doc = json.load(f)
+            routes = doc["routes"]
+        except (OSError, ValueError, KeyError, TypeError):
             return
-        writes.append((clock, wall_t, cpu_t, routes))
+        writes.append((clock, wall_t, cpu_t, routes, doc.get("n")))
 
     while True:
         time.sleep(POLL)
@@ -163,17 +164,29 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
 
     curve = []
     n_infeasible = 0
-    for (clock, w, c, routes) in writes:
+    for (clock, w, c, routes, n) in writes:
         v = checker.check(inst, _ints(routes))
         if not v.feasible:
             n_infeasible += 1
-        curve.append({"t": round(clock, 3), "cost": v.cost, "feasible": v.feasible})
+        curve.append({"t": round(clock, 3), "cost": v.cost, "feasible": v.feasible, "n": n})
     final = None
     errors = []
     if writes:
         v = checker.check(inst, _ints(writes[-1][3]))
         final = {"cost": v.cost, "feasible": v.feasible, "routes": v.n_routes}
         errors = v.errors[:5]
+
+    trace = []   # the solver's own list of improvements; used only to check repeatability
+    try:
+        with open(os.path.join(out, "trace.jsonl")) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    trace.append(round(checker.check(inst, _ints(rec["routes"])).cost, 6))
+                except (ValueError, KeyError, TypeError):
+                    break
+    except OSError:
+        pass
 
     violations = []
     if killed_by == "wall_backstop":
@@ -193,7 +206,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
             tail = f.read().decode("utf8", "replace")
     if not keep:
         shutil.rmtree(work, ignore_errors=True)
-    return {"final": final, "errors": errors, "curve": curve, "n_writes": len(writes),
+    return {"final": final, "errors": errors, "curve": curve, "n_writes": len(writes), "trace": trace,
             "n_infeasible_writes": n_infeasible, "cpu": round(cpu, 2), "wall": round(wall, 2),
             "peak_rss_mb": round(peak_rss / 2 ** 20, 1), "max_threads": max_threads, "max_procs": max_procs,
             "ended": killed_by, "returncode": proc.returncode, "violations": violations, "log_tail": tail,

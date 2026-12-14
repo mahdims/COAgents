@@ -45,7 +45,9 @@ AUDIT_PATTERNS = [r"from\s+pyvrp\s+import\s+.*\bsolve\b", r"pyvrp\.solve", r"Gen
 
 # Mac tiers, CPU-time budgets in seconds per instance, by N.
 TIERS = {
-    "T0": {"budget": {50: 5, 100: 10}, "seeds": 1, "max_items": 2, "decides": False},
+    # T0 runs long enough to reach the first jumps: at 5 s an unseeded solver still
+    # looked repeatable, because the global generators are first used there.
+    "T0": {"budget": {50: 10, 100: 20}, "seeds": 1, "max_items": 4, "decides": False},
     "T1": {"budget": {50: 10, 100: 20}, "seeds": 1, "max_items": None, "decides": False},
     "T2": {"budget": {50: 30, 100: 60}, "seeds": 2, "max_items": None, "decides": False},
     "T3mac": {"budget": {50: 30, 100: 60}, "seeds": 1, "max_items": None, "decides": True},
@@ -116,7 +118,8 @@ def ledger_attempts(root, idea, tier):
     with open(p) as f:
         for line in f:
             r = json.loads(line)
-            if r.get("idea") == idea and r.get("tier") == tier and r.get("arms", {}).get("cand"):
+            # Every run of the idea at the tier counts, whatever its arms are called.
+            if r.get("idea") == idea and r.get("tier") == tier:
                 n += 1
     return n
 
@@ -141,7 +144,8 @@ def main():
     split = m["split"]
     items = m["items"][: tier["max_items"]] if tier["max_items"] else m["items"]
     if a.tier == "T0":
-        items = [it for it in m["items"] if it["n"] == 50][:2] or items
+        items = ([it for it in m["items"] if it["n"] == 50 and it["problem"] == "cvrp"][:2] +
+                 [it for it in m["items"] if it["n"] == 50 and it["problem"] == "vrptw"][:2]) or items
     if split == "holdout" and a.tier not in ("T3mac",):
         raise SystemExit("holdout sets are only run at T3mac")
     if split == "dev" and a.tier == "T3mac":
@@ -205,7 +209,7 @@ def main():
                    "gap": stats.gap_pp(fin["cost"], it["ref"]) if ok else None,
                    "pi": stats.primal_integral_pp(r["curve"], it["ref"], budget),
                    **{k2: r[k2] for k2 in ("cpu", "wall", "peak_rss_mb", "max_threads", "max_procs", "n_writes",
-                                           "n_infeasible_writes", "ended", "violations", "errors", "log_tail")},
+                                           "n_infeasible_writes", "trace", "ended", "violations", "errors", "log_tail")},
                    "curve": r["curve"]}
             raw.write(json.dumps(rec) + "\n")
             raw.flush()
@@ -225,7 +229,8 @@ def main():
         nondet = [d["item"][:8] for d in dups if d["arm"] == n + "#dup" and not same_path(d, results, n)]
         summary["arms"][n]["nondeterministic_items"] = nondet
         if nondet:
-            for c in summary["comparisons"].values():
+            targets = summary["comparisons"].values() if n == names[0] else [summary["comparisons"][n]]
+            for c in targets:
                 c["decision"] = f"reject: arm {n} is not repeatable with a fixed seed ({len(nondet)} items)"
     if moved:
         for c in summary["comparisons"].values():
@@ -249,8 +254,17 @@ def main():
 
 
 def same_path(dup, results, arm):
-    """True if the duplicate's incumbent costs are a prefix of the original's or vice versa."""
+    """True if the two runs agree at every improvement step both observed. Uses the
+    solver's improvement counter "n" when present (polling can skip writes); without
+    it, falls back to comparing the observed cost sequences as prefixes."""
     orig = next(r for r in results if r["arm"] == arm and r["item"] == dup["item"] and r["rep"] == dup["rep"])
+    if orig.get("trace") and dup.get("trace"):   # full sequences written by the solver
+        k = min(len(orig["trace"]), len(dup["trace"]))
+        return orig["trace"][:k] == dup["trace"][:k]
+    if all(p.get("n") is not None for p in orig["curve"] + dup["curve"]):
+        x = {p["n"]: round(p["cost"], 6) for p in orig["curve"]}
+        y = {p["n"]: round(p["cost"], 6) for p in dup["curve"]}
+        return all(x[k] == y[k] for k in set(x) & set(y))
     x = [round(p["cost"], 6) for p in orig["curve"]]
     y = [round(p["cost"], 6) for p in dup["curve"]]
     k = min(len(x), len(y))
@@ -305,7 +319,12 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None):
                          "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
                          "losses": sum(d > 1e-9 for d in diffs),
                          "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
-        comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()))
+        if s["arms"][base]["failures"] or s["arms"][base]["violations"]:
+            # Pairs with a failed baseline run would be dropped, and the candidate judged
+            # on a subset it may have chosen; the comparison is void instead.
+            comp["decision"] = "void: the baseline arm has failures or violations"
+        else:
+            comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()))
         s["comparisons"][n] = comp
     return s
 
@@ -329,6 +348,12 @@ def decide(comp, arm, metric, decides, tier_name, flags=()):
     if other and other["hi"] > MARGIN_PP:
         return "reject: other metric worse beyond margin"
     st = tgt["by_stratum"]
+    problems = {k.rstrip("0123456789") for k in st}
+    if problems != {"cvrp", "vrptw"}:
+        return f"inconclusive: holdout covers only {sorted(problems)}; rule 5 needs both problems"
+    for prob in problems:
+        if not any(v < 0 for k, v in st.items() if k.startswith(prob)):
+            return f"reject: no gain on {prob} (rule 5)"
     if sum(v < 0 for v in st.values()) * 2 <= len(st):
         return "reject: gain confined to a minority of strata"
     if flags:
