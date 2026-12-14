@@ -57,6 +57,21 @@ def check_prefix_orders(networks) :
             assert seq[i][: len(first)].tolist() == first
 
 
+def check_zero_duration(networks) :
+    # A zero-duration operation starts with its machine successor; the dispatch
+    # order must still put the machine predecessor first (times [[1, 2], [0, 1]],
+    # both machines ordering job 1 before job 0: makespan 3)
+    from problems.jssp.instance import JSSPInstance
+    inst = JSSPInstance([[1, 2], [0, 1]], [[0, 1], [0, 1]])
+    sol = Schedule(inst, [[1, 0], [1, 0]])
+    if not sol.evaluate() : raise AssertionError("cyclic")
+    assert sol.makespan == 3
+    replay = SLIMGenerator(inst, networks).generate(1, prefix=dispatch_order(sol))[0]
+    assert (replay == sol.sequence).all()
+    again = Schedule(inst, replay) ; again.evaluate()
+    assert again.makespan == 3
+
+
 def check_jump(networks) :
     inst = generate_taillard(8, 6, 3) ; adapter = JSSPAdapter(inst) ; rng = random.Random(0)
     sol = adapter.new_solution(rng) ; adapter.initial_solution(sol)
@@ -92,6 +107,7 @@ if __name__ == "__main__" :
     networks = load_slim()
     check_generator(networks)
     check_prefix_orders(networks)
+    check_zero_duration(networks)
     check_jump(networks)
     print("slim: ok")
     print(f"core with SLIM jump: makespan {check_core():.0f}")

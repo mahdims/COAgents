@@ -185,8 +185,24 @@ class SLIMGenerator :
 
 
 def dispatch_order(schedule) -> typing.List[ int ] :
-    """The schedule's operations as a dispatching sequence of job ids: by start
-    time, ties by job. Replayed, it rebuilds the schedule's machine orders."""
-    inst = schedule.instance
-    ops = np.lexsort((np.arange(inst.n * inst.m) // inst.m, schedule.head))
-    return (ops // inst.m).tolist()
+    """The schedule's operations as a dispatching sequence of job ids: a
+    topological order of its graph (job and machine arcs), earliest start first,
+    ties by job. Replayed, it rebuilds the schedule's machine orders. Plain
+    sorting by start time is not enough: with a zero-duration operation, a
+    machine successor can start at the same time as its predecessor."""
+    import heapq
+    inst = schedule.instance ; m = inst.m ; N = inst.n * m
+    machine_next = schedule._machine_next
+    indegree = np.zeros(N, dtype=np.int64)
+    indegree[np.arange(N) % m != 0] += 1
+    indegree[machine_next[machine_next >= 0]] += 1
+    ready = [(int(schedule.head[o]), o // m, o) for o in np.flatnonzero(indegree == 0).tolist()]
+    heapq.heapify(ready) ; jobs = []
+    while ready :
+        (_, j, o) = heapq.heappop(ready) ; jobs.append(j)
+        for nxt in ((o + 1) if o % m != m - 1 else -1, int(machine_next[o])) :
+            if nxt >= 0 :
+                indegree[nxt] -= 1
+                if indegree[nxt] == 0 : heapq.heappush(ready, (int(schedule.head[nxt]), nxt // m, nxt))
+    assert len(jobs) == N , "dispatch_order needs an acyclic, evaluated schedule"
+    return jobs
