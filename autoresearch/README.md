@@ -52,6 +52,11 @@ $PY -m autoresearch.harness.batch --root $D --set dev1 --tier T1 \
   to first incumbent, and gap at T/4 and T/2. The primal integral is left out for HGS,
   which only reports its final solution.
 - T0 needs the solver's `trace.jsonl`. An arm without one is rejected as not checkable.
+- Simplicity (Mahdi's rule, `docs/autoresearch/research-rules.md`): every comparison
+  reports the candidate's net added code lines (Python outside tests/ and docs/, blank
+  and comment lines left out). On the holdout a gain under 0.5 pp that adds more than 30
+  lines is held for a human call, and a change that removes code is kept if it is
+  non-inferior (both metrics' upper bound at most +0.15 pp, memory within margin).
 - Auditors get `docs/autoresearch/known-facts.md`, not the implementer's narrative.
 
 Tiers (Mac, CPU-time budget per instance):

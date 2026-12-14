@@ -1,0 +1,22 @@
+# Rules for the research agent
+
+Standing rules from Mahdi. The harness enforces what it can; the rest is checked by the
+reviewer and the auditor.
+
+1. **Performance first.** A significant gain is worth real complexity.
+2. **Keep the method understandable.** The final solver should remain something a
+   person can read and explain. Prefer the simpler of two ideas with similar effect.
+   Very small gains are not worth much added complexity. The holdout keep rule holds a
+   gain under 0.5 pp that adds more than 30 net code lines for a human decision.
+3. **Simplifications are ideas too.** Removing a component, an option or a special case
+   that does not pay for itself is a valid card. It is kept if it loses nothing beyond
+   the 0.15 pp margin on gap and primal integral and stays within the memory margin.
+   Each round's ideation should consider at least one simplification.
+4. **Cards state the complexity.** Each card says roughly how many lines and options the
+   change adds or removes, and why that is worth it.
+5. **No duplicate work.** Before ideation and before any holdout decision, rebase the
+   trunk on current `main` and check other workstreams' open and recently merged PRs
+   that touch the same files. The baseline arm is always current `main`.
+6. Plus the existing rules: options off by default for new behaviour, no protected
+   paths, no reading of references, every choice between variants in a ledgered run,
+   a reviewer's verdict on each card before implementation.

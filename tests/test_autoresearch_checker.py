@@ -58,5 +58,19 @@ class CheckerTest(unittest.TestCase):
         assert decide(1.29, 0.30).startswith("keep")
         assert decide(1.31, 0.30).startswith("reject: peak memory")
 
+    def test_simplicity_rule(self):
+        from autoresearch.harness import batch
+        arm = {"failures": 0, "violations": 0}
+        def comp(mean, lo, hi):
+            m = {"n": 100, "mean": mean, "lo": lo, "hi": hi, "by_stratum":
+                 {"cvrp50": mean, "cvrp100": mean, "vrptw50": mean, "vrptw100": mean}}
+            return {"gap": m, "pi": m, "memory": {"ratio": 1.0, "allowed": 1.05}}
+        d = lambda c, lines: batch.decide(c, arm, "gap", True, "T3mac", (), lines)
+        self.assertTrue(d(comp(-1.0, -1.3, -0.7), 200).startswith("keep"))       # big gain, any size
+        self.assertTrue(d(comp(-0.3, -0.5, -0.1), 200).startswith("hold: small gain"))
+        self.assertTrue(d(comp(-0.3, -0.5, -0.1), 10).startswith("keep"))        # small gain, small diff
+        self.assertTrue(d(comp(+0.05, -0.1, +0.12), -40).startswith("keep: simplification"))
+        self.assertTrue(d(comp(+0.1, -0.1, +0.3), -40).startswith("reject"))    # simpler but worse
+
 if __name__ == "__main__":
     unittest.main()
