@@ -222,6 +222,13 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
     next_scan = 1.0
     proc = subprocess.Popen(argv, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     ps = Proc(proc.pid)
+    try:
+        # The solver's own start on the kernel's process clock. Escape candidates are
+        # compared on the same clock: boot time plus start ticks can be a minute off the
+        # wall clock on long-running nodes (seen on Fir), so time.time() would miss them.
+        t0_epoch = ps.create_time()
+    except ProcErrors:
+        pass
 
     inc_path = os.path.join(out, "incumbent.json")
     last_sig = None
