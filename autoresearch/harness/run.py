@@ -42,10 +42,30 @@ def _children_map() -> dict:
         now = time.time()
         if now - _PS_TABLE["t"] >= POLL / 2:
             kids = {}
-            for p in psutil.process_iter(["ppid"]):
-                kids.setdefault(p.info["ppid"], []).append(p.pid)
+            for pid, ppid in _pid_ppid():
+                kids.setdefault(ppid, []).append(pid)
             _PS_TABLE.update(t=now, children=kids)
         return _PS_TABLE["children"]
+
+
+def _pid_ppid():
+    """(pid, ppid) for every process. On Linux read from /proc directly: psutil 7.2.2's
+    process_iter aborted the interpreter ("deallocating None") on Fir compute nodes."""
+    if os.path.isdir("/proc/self/task"):
+        out = []
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/stat", "rb") as f:
+                    stat = f.read()
+            except OSError:
+                continue
+            # comm can hold spaces and parentheses; fields after the last ")" are fixed.
+            rest = stat[stat.rfind(b")") + 2:].split()
+            out.append((int(name), int(rest[1])))
+        return out
+    return [(p.pid, p.info["ppid"]) for p in psutil.process_iter(["ppid"])]
 
 
 def _tree(proc: psutil.Process) -> typing.List[psutil.Process]:
@@ -66,10 +86,18 @@ def _escaped(t_start: float, home: str, tree_pids) -> typing.List[psutil.Process
     left the process tree (double fork, setsid) and so escapes CPU accounting and the kill."""
     found = []
     with _PS_LOCK:
-        procs = list(psutil.process_iter(["pid", "create_time"]))
-    for p in procs:
+        pids = [pid for pid, _ in _pid_ppid()]
+    for pid in pids:
+        if pid in tree_pids:
+            continue
         try:
-            if p.info["create_time"] < t_start - 1 or p.pid in tree_pids:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():   # only our own processes
+                continue
+        except OSError:
+            pass   # no /proc (Mac): check below
+        try:
+            p = psutil.Process(pid)
+            if p.create_time() < t_start - 1:
                 continue
             if p.environ().get("HOME") == home:
                 found.append(p)
