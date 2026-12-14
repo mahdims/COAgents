@@ -9,6 +9,9 @@ Example (one Slurm array task per shard):
       --shard 0 --per-shard 20 --seed-base 10000000
 """
 import argparse
+import faulthandler
+import signal
+import sys
 import json
 import os
 import random
@@ -39,6 +42,8 @@ def parse_args():
     p.add_argument("--alns-iters", type=int, default=64)
     p.add_argument("--k-refs", type=int, default=4, help="references per instance for the jump target (training uses K=1 unless asked)")
     p.add_argument("--kinds", default="moves,jump")
+    p.add_argument("--instance-timeout", type=float, default=600.0,
+                   help="seconds; an instance that takes longer is skipped and its stack is printed")
     p.add_argument("--test-hashes", default="", help="JSON list of instance hashes to refuse (overlap check)")
     return p.parse_args()
 
@@ -63,7 +68,8 @@ def main():
     kinds = set(a.kinds.split(","))
     adapter = VRPAdapter(a.problem)
     banned = test_hashes(a.test_hashes)
-    records, t0 = [], time.time()
+    records, skipped, t0 = [], [], time.time()
+    signal.signal(signal.SIGALRM, _alarm)
     for j in range(a.per_shard):
         gid = a.shard * a.per_shard + j
         seed = a.seed_base + gid
@@ -76,23 +82,49 @@ def main():
         inst = adapter.instance(payload)
         rng, np_rng = random.Random(seed), np.random.default_rng(seed)
         ti = time.time()
-        ref_routes, ref_cost = reference.hgs_routes(inst, a.hgs_seconds, seed % (2 ** 31))
-        graphs, meta = [], {"seed": seed, "hash": h, "ref_cost": ref_cost, "hgs_seconds": a.hgs_seconds}
-        if "moves" in kinds:
-            g, stats = psg_moves.instance_graphs(inst, ref_routes, rng, a.repeats, adapter.encode, a.problem)
-            graphs += g
-            meta.update(stats)
-        refs = psg_jump.reference_set(inst, ref_routes, rng, a.k_refs if "jump" in kinds else 1, adapter.encode, a.problem)
-        if "jump" in kinds:
-            graphs += psg_jump.instance_chains(inst, ref_routes, rng, np_rng, a.alns_runs, a.alns_iters, adapter.encode, a.problem)
-        meta["seconds"] = round(time.time() - ti, 1)
-        records.append(corpus.InstanceRecord(name, payload, refs, graphs, meta))
-        print(f"{name}: {len(graphs)} graphs, {sum(len(g) for g in graphs)} nodes, {len(refs)} refs, "
-              f"{meta['seconds']} s", flush=True)
-    attrs = {"generator_version": GENERATOR_VERSION, "commit": git_commit(), "args": vars(a)}
+        signal.setitimer(signal.ITIMER_REAL, a.instance_timeout)
+        # last resort for a hang inside native code, where the alarm is not delivered
+        faulthandler.dump_traceback_later(a.instance_timeout + 120, exit=True)
+        try:
+            rec = build_record(a, kinds, adapter, inst, name, payload, seed, h, rng, np_rng, ti)
+        except InstanceTimeout:
+            print(f"{name}: skipped after {a.instance_timeout:.0f} s", flush=True)
+            skipped.append(name)
+            continue
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            faulthandler.cancel_dump_traceback_later()
+        records.append(rec)
+    attrs = {"generator_version": GENERATOR_VERSION, "commit": git_commit(), "args": vars(a), "skipped": skipped}
     path = os.path.join(a.out, f"shard_{a.shard:05d}.h5")
     corpus.write_shard(path, records, attrs)
-    print(f"wrote {path} in {time.time() - t0:.0f} s")
+    print(f"wrote {path} in {time.time() - t0:.0f} s ({len(skipped)} skipped)")
+
+
+class InstanceTimeout(Exception):
+    pass
+
+
+def _alarm(signum, frame):
+    import traceback
+    traceback.print_stack(frame, file=sys.stdout)
+    raise InstanceTimeout()
+
+
+def build_record(a, kinds, adapter, inst, name, payload, seed, h, rng, np_rng, ti):
+    ref_routes, ref_cost = reference.hgs_routes(inst, a.hgs_seconds, seed % (2 ** 31))
+    graphs, meta = [], {"seed": seed, "hash": h, "ref_cost": ref_cost, "hgs_seconds": a.hgs_seconds}
+    if "moves" in kinds:
+        g, stats = psg_moves.instance_graphs(inst, ref_routes, rng, a.repeats, adapter.encode, a.problem)
+        graphs += g
+        meta.update(stats)
+    refs = psg_jump.reference_set(inst, ref_routes, rng, a.k_refs if "jump" in kinds else 1, adapter.encode, a.problem)
+    if "jump" in kinds:
+        graphs += psg_jump.instance_chains(inst, ref_routes, rng, np_rng, a.alns_runs, a.alns_iters, adapter.encode, a.problem)
+    meta["seconds"] = round(time.time() - ti, 1)
+    print(f"{name}: {len(graphs)} graphs, {sum(len(g) for g in graphs)} nodes, {len(refs)} refs, "
+          f"{meta['seconds']} s", flush=True)
+    return corpus.InstanceRecord(name, payload, refs, graphs, meta)
 
 
 if __name__ == "__main__":
