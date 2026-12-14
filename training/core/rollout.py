@@ -15,7 +15,7 @@ and position. Keys are search keys (the float the core compares), not reported c
 
 It only calls the problem adapter (problems/base.py): new_solution, set_rng, copy_into,
 apply_move, embed (key in u[0, 0], code in t), and, when the adapter has them,
-search_key, descent_moves and cost_scale. It imports nothing problem-specific.
+search_key, code (a cheap equivalent of embed(...).t), descent_moves and cost_scale. It imports nothing problem-specific.
 
 Descent: one first-improvement sweep over adapter.descent_moves() (default: every move,
 in id order). Each move is tried once, in order, from the current solution; the result is
@@ -64,7 +64,7 @@ class Rollout:
         self.descent = descent_moves(adapter)
         f = getattr(adapter, "cost_scale", None)
         self.cost_scale = float(f()) if f is not None else 1.0
-        self._scratch = adapter.new_solution()
+        self._pool = []          # spare solution objects: new_solution can be costly (routing builds tables)
 
     # ---- basic reads ---------------------------------------------------------
     def key(self, sol) -> float:
@@ -72,12 +72,17 @@ class Rollout:
         return float(f(sol)) if f is not None else float(self.adapter.embed(sol).u[0, 0])
 
     def code(self, sol) -> np.ndarray:
-        return np.asarray(self.adapter.embed(sol).t, dtype=np.int32)
+        f = getattr(self.adapter, "code", None)
+        return np.asarray(f(sol) if f is not None else self.adapter.embed(sol).t, dtype=np.int32)
 
     def copy(self, sol):
-        out = self.adapter.new_solution()
+        out = self._pool.pop() if self._pool else self.adapter.new_solution()
         self.adapter.copy_into(out, sol)
         return out
+
+    def release(self, sol) -> None:
+        """Return a solution made by copy() that is no longer referenced."""
+        self._pool.append(sol)
 
     def apply(self, sol, move_id: int, seed: int) -> float:
         """Apply move_id to sol in place with its seed; returns CPU seconds."""
@@ -91,12 +96,16 @@ class Rollout:
     def descend(self, sol) -> typing.Tuple[typing.Any, float]:
         """One first-improvement sweep from sol (not modified). Returns (end, key)."""
         cur, cur_key = self.copy(sol), self.key(sol)
+        cur_code = self.code(cur)
         for m in self.descent:
             trial = self.copy(cur)
-            self.apply(trial, m, move_seed(self.code(cur), m))
+            self.apply(trial, m, move_seed(cur_code, m))
             k = self.key(trial)
             if k < cur_key:
-                cur, cur_key = trial, k
+                self.release(cur)
+                cur, cur_key, cur_code = trial, k, self.code(trial)
+            else:
+                self.release(trial)
         return cur, cur_key
 
     def label(self, sol, moves: typing.Optional[typing.Sequence[int]] = None) -> typing.Dict[str, np.ndarray]:
@@ -106,6 +115,8 @@ class Rollout:
                "key_after_descent": np.full(n, np.nan), "price": np.full(n, np.nan),
                "seed": np.full(n, -1, np.int64)}
         code = self.code(sol)
+        end, out["key_after_sweep"] = self.descend(sol)   # the sweep alone, for "the move adds something"
+        self.release(end)
         for m in (range(n) if moves is None else moves):
             s = move_seed(code, m)
             after = self.copy(sol)
@@ -113,7 +124,9 @@ class Rollout:
             out["seed"][m] = s
             out["changed"][m] = not np.array_equal(self.code(after), code)
             out["key_after_move"][m] = self.key(after)
-            out["key_after_descent"][m] = self.descend(after)[1]
+            end, out["key_after_descent"][m] = self.descend(after)
+            self.release(end)
+            self.release(after)
         return out
 
 
@@ -145,28 +158,70 @@ def basin_leave_labels(keys: np.ndarray, basin_final_min: typing.Optional[float]
     return float(basin_final_min), np.maximum(0, int(final_min_position) - pos).astype(np.int32)
 
 
+def best_moves(extra, dist, n_moves: int) -> typing.Tuple[np.ndarray, np.ndarray]:
+    """Per expanded solution, the move whose result plus one sweep is strictly lower than the sweep
+    alone (a no-op move ties with the sweep and never counts), changed moves only; ties go to the
+    move with the smallest stored seed, which is a fixed pseudo-random order per solution.
+    n_moves where no move qualifies or the solution is not expanded. Returns (move, its key)."""
+    after, changed = extra["key_after_descent"], extra["changed"].astype(bool)
+    expanded = extra["expanded"].astype(bool)
+    sweep = extra.get("key_after_sweep")
+    bar = np.asarray(dist, np.float64) if sweep is None else np.where(np.isnan(sweep), np.inf, sweep)
+    ok = changed & ~np.isnan(after) & (after < bar[:, None]) & expanded[:, None]
+    val = np.where(ok, after, np.inf)
+    vmin = val.min(axis=1)
+    tied = ok & (val == vmin[:, None])
+    seed = np.where(tied, extra["seed"], np.iinfo(np.int64).max)
+    best = np.argmin(seed, axis=1).astype(np.int64)
+    return np.where(ok.any(axis=1), best, n_moves), np.where(ok.any(axis=1), vmin, np.inf)
+
+
+def expansion_set(parent: np.ndarray, keys: np.ndarray, expand: int) -> typing.Set[int]:
+    """A connected set to label: the newest solution (the stall state the solver decides at), the
+    best-key solution (the M6a control acts on it) and the tree path between them through their
+    common ancestor, whatever its length; then further ancestors of the newest until `expand`."""
+    n = len(keys)
+    newest, best = n - 1, int(np.argmin(keys))
+
+    def ancestors(i):
+        out = [i]
+        while parent[out[-1]] >= 0:
+            out.append(int(parent[out[-1]]))
+        return out
+
+    up_new, up_best = ancestors(newest), ancestors(best)
+    common = next(i for i in up_new if i in set(up_best))   # the root is common to both
+    chosen = set(up_new[:up_new.index(common) + 1]) | set(up_best[:up_best.index(common) + 1])
+    for i in up_new[up_new.index(common) + 1:]:
+        if len(chosen) >= expand:
+            break
+        chosen.add(i)
+    return chosen
+
+
 def label_state(ro: Rollout, st: State, rng: random.Random, expand: int = 3,
                 basin_final_min: typing.Optional[float] = None,
                 final_min_position: typing.Optional[int] = None) -> Graph:
-    """Expand `expand` solutions of the state (the newest one always, the rest at random) and
-    return the corpus graph. Unexpanded rows keep NaN / False / -1 labels; `expanded` says which."""
+    """Expand a connected set of about `expand` solutions (see expansion_set) and return the
+    corpus graph. Unexpanded rows keep NaN / False / -1 labels; `expanded` says which."""
     n, nm = len(st.solutions), ro.n_moves
     keys = np.array([ro.key(s) for s in st.solutions])
     codes = np.stack([ro.code(s) for s in st.solutions])
-    chosen = {n - 1} | set(rng.sample(range(n - 1), min(max(expand - 1, 0), n - 1)))
+    chosen = expansion_set(st.parent, keys, expand)
     ex = {k: np.full((n, nm), v, dtype=d) for k, v, d in
           (("changed", False, bool), ("key_after_move", np.nan, np.float64),
            ("key_after_descent", np.nan, np.float64), ("price", np.nan, np.float64), ("seed", -1, np.int64))}
+    sweep = np.full(n, np.nan)
     for i in sorted(chosen):
-        for k, v in ro.label(st.solutions[i]).items():
+        lab = ro.label(st.solutions[i])
+        sweep[i] = lab.pop("key_after_sweep")
+        for k, v in lab.items():
             ex[k][i] = v
     expanded = np.zeros(n, bool)
     expanded[list(chosen)] = True
-    best_move = np.full(n, nm, np.int64)
-    for i in chosen:
-        best_move[i] = int(np.nanargmin(ex["key_after_descent"][i]))
+    best_move = best_moves(dict(ex, expanded=expanded, key_after_sweep=sweep), keys, nm)[0]
     final_min, to_min = basin_leave_labels(keys, basin_final_min, final_min_position)
-    extra = dict(ex, expanded=expanded, moves_to_basin_min=to_min,
+    extra = dict(ex, expanded=expanded, key_after_sweep=sweep, moves_to_basin_min=to_min,
                  basin_final_min=np.array([final_min]), incumbent_key=np.array([st.incumbent_key]),
                  cost_scale=np.array([ro.cost_scale]), run_id=np.array([st.run_id], np.int64),
                  position=np.array([st.position], np.int64),

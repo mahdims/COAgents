@@ -69,24 +69,35 @@ def check_record() :
     return cad, inst, rec
 
 
-def check_forward(cad, inst, rec) :
-    gs = rec.graphs[:2]
-    s = cad.concat([cad.block(inst, g.solution, g.parent, g.move) for g in gs])
-    keys = [np.where(g.extra["expanded"][:, None], g.extra["key_after_descent"], np.inf) for g in gs]
-    dst = np.concatenate([np.where(np.isfinite(k.min(1)), np.rint(k.min(1) * 1e5), 2 ** 40) for k in keys]).astype(np.int64)
-    bst = np.concatenate([g.best_move for g in gs]).astype(np.int64)
-    batch = Batch(s, dst, bst)
+def check_forward(cad) :
+    # an 8x5 instance is solved to its lower bound, so no move beats the sweep: use 10x10
+    fam = registry.family("jssp")
+    a = types.SimpleNamespace(n=10, m=10, run_moves=120, states=3, expand=2)
+    seed = instances.SPLITS["train"] + 5
+    rec = fam.make_record(a, cad, seed, fam.instance_name("jssp", a, seed), frozenset())
+    # labels as training builds them: rollout_view over expanded solutions only (rollout_children)
+    from training.core import sampling
+    task = MovesTask(cad)
+    children = [sampling.children_lists(g) for g in rec.graphs]
+    batch = None
+    for k in range(50) :
+        batch = task.sample_one(rec, children, np.random.default_rng(k))
+        if batch is not None : break
+    assert batch is not None, "no labelled rollout block"
+    # the positive nodes carry a qualifying move
+    pos = batch.g_dst == batch.g_dst.min()
+    assert (batch.m_bst[pos] < cad.n_moves).all()
     net = models.build("moves", "jssp") ; net.loss_solutions = True ; net.loss_heuristics = True
-    loss = net.forward(MovesTask.to_device(batch, "cpu")).sum() ; loss.backward()
+    loss = task.loss(net, batch, "cpu") ; loss.backward()
     assert np.isfinite(float(loss))
     net.eval() ; net.loss_solutions = False ; net.loss_heuristics = False
     out = net.forward(MovesTask.to_device(batch, "cpu", with_labels=False))
-    assert out.shape[0] == int(np.sum(s.n)) * (1 + cad.n_moves)
+    assert out.shape[0] == int(np.sum(batch.sample.n)) * (1 + cad.n_moves)
 
 
 if __name__ == "__main__" :
     check_payload()
     check_search()
     (cad, inst, rec) = check_record()
-    check_forward(cad, inst, rec)
+    check_forward(cad)
     print("jssp training: ok")

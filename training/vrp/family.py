@@ -29,7 +29,10 @@ def add_gen_args(p) -> None:
     p.add_argument("--alns-runs", type=int, default=8)
     p.add_argument("--alns-iters", type=int, default=64)
     p.add_argument("--k-refs", type=int, default=4, help="references per instance for the jump target (training uses K=1 unless asked)")
-    p.add_argument("--kinds", default="moves,jump")
+    p.add_argument("--kinds", default="moves,jump", help="any of moves, jump, rollout")
+    p.add_argument("--rollout-per-gap", type=int, default=2, help="rollout states per perturbation gap")
+    p.add_argument("--rollout-warm-starts", type=int, default=2, help="rollout states from the warm start")
+    p.add_argument("--rollout-expand", type=int, default=3, help="solutions labelled per rollout state")
 
 
 def instance_name(problem: str, a, seed: int) -> str:
@@ -57,6 +60,16 @@ def make_record(a, ad: VRPAdapter, seed: int, name: str, banned=frozenset()) -> 
     refs = psg_jump.reference_set(inst, ref_routes, rng, a.k_refs if "jump" in kinds else 1, ad.encode, a.problem)
     if "jump" in kinds:
         graphs += psg_jump.instance_chains(inst, ref_routes, rng, np_rng, a.alns_runs, a.alns_iters, ad.encode, a.problem)
+    if "rollout" in kinds:
+        from training.core import rollout
+        from training.vrp import psg_rollout
+        from training.vrp.rollout_adapter import RolloutVRPAdapter
+        ro = rollout.Rollout(RolloutVRPAdapter(inst, a.problem))
+        tr = time.time()
+        graphs += psg_rollout.instance_states(inst, ro, ref_routes, rng, seed, a.rollout_per_gap,
+                                              a.rollout_warm_starts, expand=a.rollout_expand)
+        meta.update(rollout_generator=rollout.GENERATOR_VERSION, rollout_seconds=round(time.time() - tr, 1),
+                    descent=str(rollout.descent_spec(ro.adapter)))
     meta["seconds"] = round(time.time() - ti, 1)
     print(f"{name}: {len(graphs)} graphs, {sum(len(g) for g in graphs)} nodes, {len(refs)} refs, "
           f"{meta['seconds']} s", flush=True)

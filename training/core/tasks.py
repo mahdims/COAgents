@@ -10,7 +10,7 @@ import typing
 import numpy as np
 import torch as th
 
-from training.core import sampling
+from training.core import rollout, sampling
 from training.core.corpus import InstanceRecord
 
 
@@ -25,21 +25,25 @@ class Batch:
 
 
 def rollout_view(g, n_moves: int) -> typing.Tuple[np.ndarray, np.ndarray]:
-    """Node and move labels from a rollout graph (training/core/rollout.py): the positive node is
-    the expanded solution whose best move reaches the lowest key after the move and one descent
-    sweep, and its label is that move. Keys become integer ranks (the loss only compares them for
-    equality with the block minimum); unexpanded solutions rank last and are never positive."""
-    after = g.extra["key_after_descent"]
-    expanded = g.extra["expanded"].astype(bool)
-    value = np.where(expanded, np.nanmin(np.where(np.isnan(after), np.inf, after), axis=1), np.inf)
+    """Node and move labels from a rollout graph (training/core/rollout.py). Only expanded
+    solutions enter a block (see rollout_children), so every label in it is real. The positive
+    node is the one whose best qualifying move (rollout.best_moves) reaches the lowest key after
+    the move and one sweep; keys become integer ranks, since the loss only compares them with the
+    block minimum. Solutions without a qualifying move rank last."""
+    best, value = rollout.best_moves(g.extra, g.dist, n_moves)
     finite = np.isfinite(value)
-    rank = np.full(len(value), 0, np.int64)
+    rank = np.zeros(len(value), np.int64)
     if finite.any():
         _, inv = np.unique(value[finite], return_inverse=True)
         rank[finite] = inv
         rank[~finite] = inv.max() + 1
-    best = np.where(expanded, np.asarray(g.best_move, np.int64), n_moves)
     return rank, best
+
+
+def rollout_children(g, children):
+    """Children lists restricted to expanded solutions, so sub-graphs stay inside the labelled set."""
+    ex = g.extra["expanded"].astype(bool)
+    return [[c for c in ch if ex[c]] if ex[i] else [] for i, ch in enumerate(children)]
 
 
 class MovesTask:
@@ -85,7 +89,8 @@ class MovesTask:
                 break
             g = rec.graphs[gi]
             dist, best = self.labels(g)
-            nodes = sampling.labelled_subgraph(dist, best, children[gi], rng, self.n_moves, self.keep_node_ties)
+            ch = rollout_children(g, children[gi]) if g.kind == "rollout" else children[gi]
+            nodes = sampling.labelled_subgraph(dist, best, ch, rng, self.n_moves, self.keep_node_ties)
             if nodes is None or total + len(nodes) > sampling.MAX_SAMPLE_NODES:
                 continue
             blocks.append(self.adapter.block(inst, g.solution[nodes], sampling.local_parents(g, nodes), g.move[nodes]))
