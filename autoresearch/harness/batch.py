@@ -134,6 +134,7 @@ def main():
     ap.add_argument("--mode", default="cpu", choices=["cpu", "wall"])
     ap.add_argument("--scratch", default=None)
     a = ap.parse_args()
+    a.root = os.path.abspath(a.root)   # solver processes run in their own directories
 
     tier = TIERS[a.tier]
     m = sets.load(a.root, a.set)
