@@ -38,11 +38,18 @@ def cmd_record(args) :
     from inferance import build_load_model, build_load_E2E_model, deploy_model
 
     th.set_num_threads(args.threads)
+    options = []
     random.seed(args.seed) ; np.random.seed(args.seed) ; th.manual_seed(args.seed)
     if args.chunk > 0 :
         JUMPmod = sys.modules.get("problems.vrp") if hasattr(sys.modules.get("problems.vrp"), "E2E_heatmap_function") else HHmod
         assert hasattr(JUMPmod, "heatmap_chunk_size"), "this checkout has no chunked Hellinger selection"
         JUMPmod.heatmap_chunk_size = lambda *a, **k : args.chunk
+    if args.dense_pairs is not None :
+        import problems.vrp as VRPmod
+        VRPmod.HELLINGER_DENSE_PAIRS = args.dense_pairs
+    for item in args.option :
+        (k, _, v) = item.partition("=")
+        options.append((k, v))
 
     gpu_id = -1 if args.device == "cpu" else 0
     model    = deploy_model(build_load_model(path_checkpoint=f"/{args.problem_type}/checkpoints/"), device_id=gpu_id)
@@ -61,6 +68,9 @@ def cmd_record(args) :
     alg = HyperHeuristic(inst, problem_type=args.problem_type, model=model, modelE2E=modelE2E, device_id=gpu_id, verbose=False)
     alg.setDelta(0.025) ; alg.setTimeLimit(args.time_limit) ; alg.setIterLimit(args.iters)
     alg.setSeed(args.seed) ; alg.setOutput(False)
+    for (k, v) in options :
+        assert hasattr(alg.module, k), f"the jump module has no option {k}"
+        setattr(alg.module, k, v)
     alg.solve(verbose=False)
 
     rec = {"instance": args.instance, "data_dir": args.data_dir, "iters": alg.iter, "seed": args.seed,
@@ -97,6 +107,8 @@ def main() :
     q.add_argument("--time_limit", type=float, default=36000.0)
     q.add_argument("--seed", type=int, default=0)
     q.add_argument("--chunk", type=int, default=0, help="force this many Hellinger candidates per chunk (0 = default)")
+    q.add_argument("--dense_pairs", type=int, default=None, help="override HELLINGER_DENSE_PAIRS (0 = always use edge lists)")
+    q.add_argument("--option", action="append", default=[], help="jump module option as name=value (string values)")
     q.add_argument("--repo", default=THIS_REPO, help="checkout whose code and data are used (default: this one)")
     q.add_argument("--out", required=True)
     q = sub.add_parser("diff")
