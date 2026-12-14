@@ -15,7 +15,7 @@ and position. Keys are search keys (the float the core compares), not reported c
 
 It only calls the problem adapter (problems/base.py): new_solution, set_rng, copy_into,
 apply_move, embed (key in u[0, 0], code in t), and, when the adapter has them,
-search_key, descent_moves and cost_scale. It imports nothing problem-specific.
+search_key, code (a cheap equivalent of embed(...).t), descent_moves and cost_scale. It imports nothing problem-specific.
 
 Descent: one first-improvement sweep over adapter.descent_moves() (default: every move,
 in id order). Each move is tried once, in order, from the current solution; the result is
@@ -64,7 +64,7 @@ class Rollout:
         self.descent = descent_moves(adapter)
         f = getattr(adapter, "cost_scale", None)
         self.cost_scale = float(f()) if f is not None else 1.0
-        self._scratch = adapter.new_solution()
+        self._pool = []          # spare solution objects: new_solution can be costly (routing builds tables)
 
     # ---- basic reads ---------------------------------------------------------
     def key(self, sol) -> float:
@@ -72,12 +72,17 @@ class Rollout:
         return float(f(sol)) if f is not None else float(self.adapter.embed(sol).u[0, 0])
 
     def code(self, sol) -> np.ndarray:
-        return np.asarray(self.adapter.embed(sol).t, dtype=np.int32)
+        f = getattr(self.adapter, "code", None)
+        return np.asarray(f(sol) if f is not None else self.adapter.embed(sol).t, dtype=np.int32)
 
     def copy(self, sol):
-        out = self.adapter.new_solution()
+        out = self._pool.pop() if self._pool else self.adapter.new_solution()
         self.adapter.copy_into(out, sol)
         return out
+
+    def release(self, sol) -> None:
+        """Return a solution made by copy() that is no longer referenced."""
+        self._pool.append(sol)
 
     def apply(self, sol, move_id: int, seed: int) -> float:
         """Apply move_id to sol in place with its seed; returns CPU seconds."""
@@ -91,12 +96,16 @@ class Rollout:
     def descend(self, sol) -> typing.Tuple[typing.Any, float]:
         """One first-improvement sweep from sol (not modified). Returns (end, key)."""
         cur, cur_key = self.copy(sol), self.key(sol)
+        cur_code = self.code(cur)
         for m in self.descent:
             trial = self.copy(cur)
-            self.apply(trial, m, move_seed(self.code(cur), m))
+            self.apply(trial, m, move_seed(cur_code, m))
             k = self.key(trial)
             if k < cur_key:
-                cur, cur_key = trial, k
+                self.release(cur)
+                cur, cur_key, cur_code = trial, k, self.code(trial)
+            else:
+                self.release(trial)
         return cur, cur_key
 
     def label(self, sol, moves: typing.Optional[typing.Sequence[int]] = None) -> typing.Dict[str, np.ndarray]:
@@ -113,7 +122,9 @@ class Rollout:
             out["seed"][m] = s
             out["changed"][m] = not np.array_equal(self.code(after), code)
             out["key_after_move"][m] = self.key(after)
-            out["key_after_descent"][m] = self.descend(after)[1]
+            end, out["key_after_descent"][m] = self.descend(after)
+            self.release(end)
+            self.release(after)
         return out
 
 
