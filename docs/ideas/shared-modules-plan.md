@@ -1,7 +1,7 @@
 # Shared search modules, thin per-problem parts: a plan to get there
 
 Status: proposal (2026-12-14), revised after an independent review (log at the end).
-Nothing here is implemented. Section 9 lists the open decisions.
+Nothing here is implemented. Section 9 records the decisions taken.
 
 ## 1. The target
 
@@ -275,13 +275,13 @@ untouched.
 
 | Round | Pretraining mix | Held out for the transfer cost | Untouched |
 |---|---|---|---|
-| 1 | CVRP and VRPTW, N = 50 and 100, one shared checkpoint | Job shop | A third problem, chosen now, not looked at |
+| 1 | CVRP and VRPTW, N = 50 and 100, one shared checkpoint | Job shop | A third problem outside routing and scheduling, not looked at |
 | 2 | Round 1 plus job shop | The third problem | A fourth |
 
 A transfer number that is tracked run after run becomes a tuning target: changes get
 kept because they help job shop. The untouched problem is measured only at milestones
-and is what a paper would report. The planned third problem is flexible job shop; a
-problem that is neither routing nor scheduling would be a stronger test (decision 4).
+and is what a paper would report. It will be a problem that is neither routing nor scheduling (decision 4), so flexible
+job shop, if added, is an ordinary member of the mix and not the final test.
 
 A near-transfer number (pretrain on CVRP only, adapt to VRPTW) costs one extra
 pretraining run and is worth having as the easy end of the scale.
@@ -366,19 +366,22 @@ Stopping points: after S0 if H0 finds no headroom anywhere on routing (then the
 routing claim narrows as in section 4, and S1' and S3 carry the direction); after S1;
 after S3 by the reading in section 7.
 
-## 9. Open decisions
+## 9. Decisions
 
-1. **Hold job shop out of pretraining until the first transfer measurement?**
-   Recommended: yes. It is the only clean far-transfer test available and is used up
-   once job shop enters the mix.
-2. **Stop trying to recover the released training recipe and train from scratch on
-   rollout labels?** Recommended: yes. The released checkpoints stay the published
+Decided by Mahdi on 2026-12-14:
+
+1. **Job shop is held out of pretraining until the first transfer measurement.** It
+   joins the mix in round 2 (section 6).
+2. **The released training recipe is no longer pursued.** The shared modules are
+   trained from scratch on rollout labels. The released checkpoints stay the published
    reference and stay runnable.
-3. **Routing jump generator.** Recommended: keep the released `E2ENet` frozen behind
-   the new interface through S3, and test a public multi-task routing model in S4.
-4. **Which problem stays untouched** as the final transfer test: flexible job shop (as
-   planned, close to job shop) or one that is neither routing nor scheduling (stronger
-   evidence, more adapter work)?
+3. **Routing jump generator.** The released `E2ENet` stays frozen behind the new
+   interface through S3; a public multi-task routing model is tested in its place in
+   S4.
+4. **The untouched problem is neither routing nor scheduling.** Candidates are
+   two-dimensional bin packing and a network design problem such as multicommodity
+   capacitated network design. The choice is made later; until then no such problem is
+   used for any tuning.
 
 ## 10. Risks
 
