@@ -131,6 +131,13 @@ def main():
         if info["protected_touched"]:
             raise SystemExit(f"arm {name}: touches protected paths {info['protected_touched']}; rejected")
     names = list(arms)
+    if a.tier == "T0":   # repeat every solver arm with the same seeds to catch nondeterminism
+        for n in list(names):
+            if arms[n]["kind"] == "coagents":
+                arms[n + "#dup"] = dict(arms[n])
+        names_run = list(arms)
+    else:
+        names_run = names
     if tier["decides"] and a.idea:
         k = ledger_attempts(a.root, a.idea, a.tier)
         if k >= RETRY_LIMIT:
@@ -144,7 +151,7 @@ def main():
     for it in items:
         budget = tier["budget"][it["n"]]
         for rep in range(tier["seeds"]):
-            for name in names:
+            for name in names_run:
                 seed = derive_seed(a.set, it["id"], rep, a.salt + arms[name]["salt"])
                 jobs.append((it, rep, seed, name, budget))
 
@@ -176,7 +183,15 @@ def main():
     moved = [n for n in names if arms[n]["kind"] == "coagents" and git(arms[n]["path"], "rev-parse", "HEAD") != arms[n]["commit"]]
     if git(HARNESS, "rev-parse", "HEAD") != harness_commit:
         moved.append("harness")
+    dups = [r for r in results if r["arm"].endswith("#dup")]
+    results = [r for r in results if not r["arm"].endswith("#dup")]
     summary = summarise(results, items, names, a.metric, tier["decides"], a.tier)
+    for n in names:
+        nondet = [d["item"][:8] for d in dups if d["arm"] == n + "#dup" and not same_path(d, results, n)]
+        summary["arms"][n]["nondeterministic_items"] = nondet
+        if nondet:
+            for c in summary["comparisons"].values():
+                c["decision"] = f"reject: arm {n} is not repeatable with a fixed seed ({len(nondet)} items)"
     if moved:
         for c in summary["comparisons"].values():
             c["decision"] = f"void: checkout moved during the run ({', '.join(moved)})"
@@ -196,6 +211,15 @@ def main():
     with open(os.path.join(a.root, "ledger.jsonl"), "a") as f:
         f.write(json.dumps(ledger) + "\n")
     report(ledger, results, split, names)
+
+
+def same_path(dup, results, arm):
+    """True if the duplicate's incumbent costs are a prefix of the original's or vice versa."""
+    orig = next(r for r in results if r["arm"] == arm and r["item"] == dup["item"] and r["rep"] == dup["rep"])
+    x = [round(p["cost"], 6) for p in orig["curve"]]
+    y = [round(p["cost"], 6) for p in dup["curve"]]
+    k = min(len(x), len(y))
+    return x[:k] == y[:k]
 
 
 def per_item(results, names, metric):
@@ -287,6 +311,8 @@ def report(ledger, results, split, names):
         print(f"  arm {n:6s} runs {a['runs']:4d} fail {a['failures']:3d} viol {a['violations']:3d} "
               f"gap {_f(a['mean_gap_pp'])} pp  PI {_f(a['mean_pi_pp'])} pp  rss {_f(a['mean_peak_rss_mb'])} MB")
         print(f"      gap by stratum: " + ", ".join(f"{k} {_f(v)}" for k, v in a["gap_by_stratum"].items()))
+        if a.get("nondeterministic_items"):
+            print(f"      NOT REPEATABLE with a fixed seed on: {a['nondeterministic_items']}")
     for n, c in s["comparisons"].items():
         print(f"  {n} - {names[0]} (negative = better):")
         for met in ("gap", "pi"):
