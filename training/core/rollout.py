@@ -115,6 +115,8 @@ class Rollout:
                "key_after_descent": np.full(n, np.nan), "price": np.full(n, np.nan),
                "seed": np.full(n, -1, np.int64)}
         code = self.code(sol)
+        end, out["key_after_sweep"] = self.descend(sol)   # the sweep alone, for "the move adds something"
+        self.release(end)
         for m in (range(n) if moves is None else moves):
             s = move_seed(code, m)
             after = self.copy(sol)
@@ -156,28 +158,62 @@ def basin_leave_labels(keys: np.ndarray, basin_final_min: typing.Optional[float]
     return float(basin_final_min), np.maximum(0, int(final_min_position) - pos).astype(np.int32)
 
 
+def best_moves(extra, dist, n_moves: int) -> typing.Tuple[np.ndarray, np.ndarray]:
+    """Per expanded solution, the move whose result plus one sweep is strictly lower than the sweep
+    alone (a no-op move ties with the sweep and never counts), changed moves only; ties go to the
+    move with the smallest stored seed, which is a fixed pseudo-random order per solution.
+    n_moves where no move qualifies or the solution is not expanded. Returns (move, its key)."""
+    after, changed = extra["key_after_descent"], extra["changed"].astype(bool)
+    expanded = extra["expanded"].astype(bool)
+    sweep = extra.get("key_after_sweep")
+    bar = np.asarray(dist, np.float64) if sweep is None else np.where(np.isnan(sweep), np.inf, sweep)
+    ok = changed & ~np.isnan(after) & (after < bar[:, None]) & expanded[:, None]
+    val = np.where(ok, after, np.inf)
+    vmin = val.min(axis=1)
+    tied = ok & (val == vmin[:, None])
+    seed = np.where(tied, extra["seed"], np.iinfo(np.int64).max)
+    best = np.argmin(seed, axis=1).astype(np.int64)
+    return np.where(ok.any(axis=1), best, n_moves), np.where(ok.any(axis=1), vmin, np.inf)
+
+
+def expansion_set(parent: np.ndarray, keys: np.ndarray, expand: int) -> typing.Set[int]:
+    """A connected set to label: the newest solution (the stall state the solver decides at),
+    the best-key solution (the M6a control acts on it) and the newest's ancestors, nearest first,
+    then the best's, until `expand` solutions."""
+    n = len(keys)
+    newest, best = n - 1, int(np.argmin(keys))
+    chosen = {newest, best}
+    for start in (newest, best):
+        i = int(parent[start])
+        while i >= 0 and len(chosen) < expand:
+            chosen.add(i)
+            i = int(parent[i])
+    return chosen
+
+
 def label_state(ro: Rollout, st: State, rng: random.Random, expand: int = 3,
                 basin_final_min: typing.Optional[float] = None,
                 final_min_position: typing.Optional[int] = None) -> Graph:
-    """Expand `expand` solutions of the state (the newest one always, the rest at random) and
-    return the corpus graph. Unexpanded rows keep NaN / False / -1 labels; `expanded` says which."""
+    """Expand a connected set of about `expand` solutions (see expansion_set) and return the
+    corpus graph. Unexpanded rows keep NaN / False / -1 labels; `expanded` says which."""
     n, nm = len(st.solutions), ro.n_moves
     keys = np.array([ro.key(s) for s in st.solutions])
     codes = np.stack([ro.code(s) for s in st.solutions])
-    chosen = {n - 1} | set(rng.sample(range(n - 1), min(max(expand - 1, 0), n - 1)))
+    chosen = expansion_set(st.parent, keys, expand)
     ex = {k: np.full((n, nm), v, dtype=d) for k, v, d in
           (("changed", False, bool), ("key_after_move", np.nan, np.float64),
            ("key_after_descent", np.nan, np.float64), ("price", np.nan, np.float64), ("seed", -1, np.int64))}
+    sweep = np.full(n, np.nan)
     for i in sorted(chosen):
-        for k, v in ro.label(st.solutions[i]).items():
+        lab = ro.label(st.solutions[i])
+        sweep[i] = lab.pop("key_after_sweep")
+        for k, v in lab.items():
             ex[k][i] = v
     expanded = np.zeros(n, bool)
     expanded[list(chosen)] = True
-    best_move = np.full(n, nm, np.int64)
-    for i in chosen:
-        best_move[i] = int(np.nanargmin(ex["key_after_descent"][i]))
+    best_move = best_moves(dict(ex, expanded=expanded, key_after_sweep=sweep), keys, nm)[0]
     final_min, to_min = basin_leave_labels(keys, basin_final_min, final_min_position)
-    extra = dict(ex, expanded=expanded, moves_to_basin_min=to_min,
+    extra = dict(ex, expanded=expanded, key_after_sweep=sweep, moves_to_basin_min=to_min,
                  basin_final_min=np.array([final_min]), incumbent_key=np.array([st.incumbent_key]),
                  cost_scale=np.array([ro.cost_scale]), run_id=np.array([st.run_id], np.int64),
                  position=np.array([st.position], np.int64),

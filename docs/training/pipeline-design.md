@@ -239,12 +239,17 @@ and `search_key`, `descent_moves`, `cost_scale` when present) and imports nothin
 - `State`: one basin prefix at one moment of a run: source tag (`jump_landing`, `sweep_end`,
   `warm_start`, `perturbed_reference`), incumbent key, run id, position, and the basin's
   solutions with parent and move.
-- `label_state` expands the newest solution and `expand - 1` others at random, and returns a
-  corpus `Graph` of kind `rollout`: `dist` is the search key, `best_move` the move with the lowest
-  key after descent (`n_moves` where not expanded), and `extra` holds, per solution and move,
-  `changed`, `key_after_move`, `key_after_descent`, `price` (CPU seconds of the move call) and
-  `seed`, plus `expanded`, `moves_to_basin_min`, and the per-state `basin_final_min`,
-  `incumbent_key`, `cost_scale`, `run_id`, `position`, `source` (index into `SOURCES`).
+- `label_state` expands a connected set of about `expand` solutions: the newest (the stall
+  state the solver decides at), the best-key one (the M6a control acts on it), and the newest's
+  ancestors. It returns a corpus `Graph` of kind `rollout`: `dist` is the search key, and `extra`
+  holds, per solution and move, `changed`, `key_after_move`, `key_after_descent`, `price` and
+  `seed`; per solution `expanded`, `key_after_sweep` (one sweep with no move first),
+  `moves_to_basin_min`; and per state `basin_final_min`, `incumbent_key`, `cost_scale`,
+  `run_id`, `position`, `source` (index into `SOURCES`).
+- Move label (`best_moves`): among changed moves whose key after move plus sweep is strictly
+  below the sweep alone, the lowest; ties go to the smallest stored seed (a fixed pseudo-random
+  order per solution, not the lowest move id). No label where no move qualifies. Without the
+  sweep bar, a no-op move ties with the sweep and the label was mostly move 0.
 - Seed of a (solution, move) pair: 63 bits of BLAKE2b over the solution code and the move id.
   The move runs with that seed for the solution's generator and NumPy's global one, so labels
   are reproducible (checked: two runs give identical arrays apart from `price`).
@@ -258,11 +263,19 @@ and `search_key`, `descent_moves`, `cost_scale` when present) and imports nothin
 - Storage: `dist` of a rollout graph is the float64 search key (integer distances of the other
   graph kinds stay int32).
 - Training: `MovesTask` reads `rollout` graphs next to `moves` graphs through `tasks.rollout_view`.
-  The positive node is the expanded solution whose best move reaches the lowest key after the
-  move plus one sweep, labelled with that move; keys become integer ranks, since the loss only
-  compares them with the block minimum, and unexpanded solutions rank last.
+  Sub-graphs are grown over expanded solutions only (`rollout_children`), so every node and move
+  label in a block is real. The positive node is the solution whose labelled move reaches the
+  lowest key; keys become integer ranks, since the loss only compares them with the block minimum.
+  The unchanged HeuristicNet loss on this view is a pipeline test, not a baseline: the plan's
+  first trained baseline is M5 with the M6a head, an autoresearch card.
+- Routing states (`training/vrp/psg_rollout.py`, `gen_data --kinds rollout`): basins grown by
+  descent from reference-perturbed solutions (gaps 0.1, 1 and 5 %, two each) and two from the
+  warm-start trajectory; a random prefix of each is the state. These do not depend on the bar
+  solver; the on-policy states of card M8 come after stage 0.
+- Local pilot, three VRPTW-100 instances: 62 expanded solutions, 20 with a move that beats the
+  sweep alone (move labels spread over 10 move ids). About 25 s of labelling per instance.
 
-Measured on one core (seven-solution basins, two solutions expanded): VRPTW-100 about 2.9 s per
-expanded solution (19 moves, each followed by a 19-move sweep), job shop 10x5 about 0.15 s.
+Measured on one core (seven-solution basins, two solutions expanded): VRPTW-100 about 0.75 s per
+expanded solution after reusing solution objects and reading key and code directly (2.9 s before) (19 moves, each followed by a 19-move sweep), job shop 10x5 about 0.15 s.
 Routing is above the plan's 0.5 to 1.5 s estimate. The state sampler (which run, which
 moments) is not part of this module; it comes with the on-policy corpus (card M8).

@@ -44,9 +44,15 @@ def main():
             a, b = g1.extra[k], g2.extra[k]
             assert np.array_equal(a, b, equal_nan=a.dtype.kind == "f"), k
     ex = g1.extra["expanded"]
-    assert ex.sum() == 3 and ex[-1]
-    assert np.isnan(g1.extra["key_after_move"][~ex]).all()
-    assert (g1.best_move[~ex] == ad.n_moves).all() and (g1.best_move[ex] < ad.n_moves).all()
+    # connected expansion: the newest, the best-key solution and ancestors
+    assert 2 <= ex.sum() <= 4 and ex[-1] and ex[int(np.argmin(g1.dist))]
+    assert ex[g1.parent[-1]]          # the newest and its parent form a labelled block
+    assert np.isnan(g1.extra["key_after_move"][~ex]).all() and np.isnan(g1.extra["key_after_sweep"][~ex]).all()
+    assert (g1.best_move[~ex] == ad.n_moves).all()
+    # a move label is a changed move that beats the sweep alone
+    for i in np.flatnonzero(g1.best_move < ad.n_moves):
+        m = g1.best_move[i]
+        assert g1.extra["changed"][i, m] and g1.extra["key_after_descent"][i, m] < g1.extra["key_after_sweep"][i]
 
     # float keys survive a shard (job shop keys carry a fractional tie-break)
     with tempfile.TemporaryDirectory() as d:
@@ -59,8 +65,9 @@ def main():
     # label view: one positive rank 0 among expanded nodes, carrying the best move
     rank, best = tasks.rollout_view(r, ad.n_moves)
     assert rank.dtype == np.int64 and (rank[~ex] == rank.max()).all()
-    pos = np.flatnonzero(rank == 0)
-    assert ex[pos].all() and (best[pos] < ad.n_moves).all()
+    if (best < ad.n_moves).any():
+        pos = np.flatnonzero(rank == 0)
+        assert ex[pos].all() and (best[pos] < ad.n_moves).all()
     print("rollout: ok")
 
 
