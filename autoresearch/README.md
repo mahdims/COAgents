@@ -42,7 +42,8 @@ $PY -m autoresearch.harness.batch --root $D --set dev1 --tier T1 \
   limit counts runs per idea id at a tier, whatever the arms are called.
 - Memory: the keep rule rejects a candidate whose mean peak memory over the baseline's
   is above x1.05, unless `--trade cand:memory=30` was given and the idea card declares
-  that trade before the run. T2 prints the ratio and warns. There is no time margin:
+  that trade before the run; the trade is then the whole allowance (x1.30), not added
+  to the margin. T2 prints the ratio and warns. There is no time margin:
   every arm gets the same budget.
 - `--diagnostic`: dev sets only; writes to `diagnostics.jsonl`, never to the ledger,
   and counts against nothing. For profiling-style questions.

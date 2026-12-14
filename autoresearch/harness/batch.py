@@ -321,6 +321,12 @@ def same_path(dup, results, arm):
     return orig["trace"][:k] == dup["trace"][:k]
 
 
+def memory_allowance(trade=None):
+    """Largest allowed ratio of mean peak memory, candidate over baseline. A declared
+    trade is the whole allowance (memory=30 allows x1.30), not added to the margin."""
+    return 1 + (trade if trade is not None else MEMORY_MARGIN)
+
+
 def per_item(results, names, metric, ok_only=True):
     """{item: {arm: mean over reps of metric, or None if any run failed}}"""
     out = {}
@@ -396,7 +402,7 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None, tra
         mp = [(v[base], v[n]) for v in mem.values() if v[base] and v[n]]
         if mp:
             ratio = sum(y for _, y in mp) / sum(x for x, _ in mp)
-            comp["memory"] = {"ratio": ratio, "allowed": 1 + MEMORY_MARGIN + trades.get(n, 0.0)}
+            comp["memory"] = {"ratio": ratio, "allowed": memory_allowance(trades.get(n))}
         if s["arms"][base]["failures"] or s["arms"][base]["violations"]:
             # Pairs with a failed baseline run would be dropped, and the candidate judged
             # on a subset it may have chosen; the comparison is void instead.
