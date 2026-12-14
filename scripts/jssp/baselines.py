@@ -1,7 +1,8 @@
 """Job shop search without learning (E2 in docs/ideas/jssp-integration-design.md).
 
 The loop has the core's shape, with no networks: a basin of solutions grows
-from its start until the search stagnates (no new best for STAGNATION steps) or
+from its start until the search stagnates (STAGNATION steps without a new basin
+minimum, compared by search key, as in core/HyperHeuristic.py) or
 the basin is full, then the jump module restarts from a perturbed best. Each
 step picks a solution of the basin (node) and a move, applies it, and adds the
 result to the basin. Controllers differ only in how they pick the move:
@@ -56,6 +57,9 @@ from problems.jssp.moves import MOVE_NAMES
 
 STAGNATION = 12   # the core's stagnation threshold
 BASIN_CAP  = 96   # the core's basin size cap
+# Stagnation rule, recorded in each run: "basin-min" (the core's); runs before it
+# counted steps without a new global best ("global-best")
+LOOP = "basin-min"
 
 
 class Controller :
@@ -105,12 +109,16 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
     ctrl = Controller(kind, adapter.n_moves, rng)
     start = adapter.new_solution(rng) ; adapter.initial_solution(start)
     basin = [start] ; best = start.copy() ; since_best = 0
+    best_key = basin_min = adapter.search_key(start)
     calls = np.zeros(adapter.n_moves, dtype=np.int64) ; cpu = np.zeros(adapter.n_moves)
     trace = [(0., best.makespan)] ; t0 = time.process_time() ; steps = 0 ; jumps = 0 ; uncharged = 0.
     while time.process_time() - t0 - uncharged < seconds :
         if since_best >= STAGNATION or len(basin) >= BASIN_CAP :
             (sol, _) = jump.jump(None, best.sequence.ravel(), steps, jumps, rng)
             basin = [sol] ; since_best = 0 ; jumps += 1
+            basin_min = adapter.search_key(sol)
+            if basin_min < best_key :
+                best = sol.copy() ; best_key = basin_min ; trace.append((time.process_time() - t0 - uncharged, best.makespan))
         node = basin[rng.randrange(len(basin))]
         if kind.startswith("oracle") :
             (move, sol, dt, others) = best_move(adapter, node, rng)
@@ -121,13 +129,16 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
         calls[move] += 1 ; cpu[move] += dt ; steps += 1
         ctrl.update(move, (node.makespan - sol.makespan) / node.makespan, dt)
         basin.append(sol)
-        if sol.makespan < best.makespan :
-            best = sol.copy() ; since_best = 0 ; trace.append((time.process_time() - t0 - uncharged, best.makespan))
+        key = adapter.search_key(sol)
+        if key < basin_min :
+            basin_min = key ; since_best = 0
+            if key < best_key :
+                best = sol.copy() ; best_key = key ; trace.append((time.process_time() - t0 - uncharged, best.makespan))
         else :
             since_best += 1
     assert adapter.is_feasible(best)
     seconds_used = time.process_time() - t0   # all CPU, including what oracle-free does not charge
-    return {"instance" : inst.name if gen else os.path.basename(instance_path)[:-4], "lower" : inst.lower_bound, "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind if jump_kind == "kick" else f"slim{slim_k}",
+    return {"instance" : inst.name if gen else os.path.basename(instance_path)[:-4], "lower" : inst.lower_bound, "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind if jump_kind == "kick" else f"slim{slim_k}", "loop" : LOOP,
             "start" : start.makespan, "best" : best.makespan, "steps" : steps, "jumps" : jumps,
             "calls" : calls.tolist(), "cpu" : cpu.round(3).tolist(), "trace" : trace, "cpu_total" : round(seconds_used, 3)}
 
@@ -142,10 +153,10 @@ def cmd_run(a) -> None :
     if os.path.exists(a.out) :
         with open(a.out) as f :
             previous = [json.loads(line) for line in f]
-        budgets = {(r["seconds"], r.get("jump", "kick")) for r in previous}
+        budgets = {(r["seconds"], r.get("jump", "kick"), r.get("loop", "global-best")) for r in previous}
         label = a.jump if a.jump == "kick" else f"slim{a.slim_k}"
-        if budgets and budgets != {(a.seconds, label)} :
-            sys.exit(f"{a.out} holds runs with (budget, jump) {sorted(budgets)}, not {(a.seconds, label)}: use another output file")
+        if budgets and budgets != {(a.seconds, label, LOOP)} :
+            sys.exit(f"{a.out} holds runs with (budget, jump, loop) {sorted(budgets)}, not {(a.seconds, label, LOOP)}: use another output file")
         done = {(r["instance"], r["controller"], r["seed"]) for r in previous}
     names = a.instances or [] 
     for size in a.generated or [] :
@@ -169,9 +180,9 @@ def cmd_report(a) -> None :
     for s in ("taillard", "classic") :
         with open(os.path.join(REPO, "dataset", "jssp", s, "BestObj.json")) as f :
             for (k, v) in json.load(f).items() : best_known[k] = v["cost"] or v["lower"]
-    budgets = sorted({(r["seconds"], r.get("jump", "kick")) for r in rows})
+    budgets = sorted({(r["seconds"], r.get("jump", "kick"), r.get("loop", "global-best")) for r in rows})
     if len(budgets) != 1 :
-        sys.exit(f"the files mix (budget, jump) settings {budgets}; report one at a time")
+        sys.exit(f"the files mix (budget, jump, loop) settings {budgets}; report one at a time")
     kinds = sorted({r["controller"] for r in rows}, key=lambda k : (k.startswith("only"), k))
     instances = sorted({r["instance"] for r in rows})
     ref = lambda r : best_known.get(r["instance"]) or r["lower"]
