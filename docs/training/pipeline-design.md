@@ -37,7 +37,10 @@ training/
     psg_moves.py   perturb-and-improve search graphs, sub-graph sampling, labels
     psg_jump.py    ALNS trajectories, reference sets, jump samples
     adapter.py     builds model inputs with embed_sample / HistoryHH
-  models.py        the two networks with the released hyper-parameters
+    family.py      registry entry: generator options, record builder, input widths, released checkpoints
+  registry.py      --problem name -> family module, imported lazily
+  paths.py         repository root and the inference folders on sys.path
+  models.py        the two networks with the released hyper-parameters, sized by the problem; --train-only
   gen_data.py      CLI: one shard of instances -> corpus shard (one Slurm array task)
   train.py         CLI: train or fine-tune either model
   eval_labels.py   CLI: label-fidelity check
@@ -49,9 +52,14 @@ edge type, a distance to the reference and optional outcome arrays, plus opaque
 `payload` and `solution` encodings. The problem module (`training/vrp/adapter.py`)
 supplies `instance(payload)`, `block(instance, solutions, parents, moves) -> Sample`,
 `concat(blocks)`, `decisions(instance, solution) -> [l, l]` and `n_moves`; data
-generation (`gen_data.py` with `vrp/`) is problem-specific. The training core imports
-nothing from `vrp/`; the networks in `models.py` are the shared COAgents ones with the
-VRP E2E layer. This fits the core / adapter / problem split planned for job shop.
+generation is problem-specific and lives in the family module. The training core and
+the CLIs import nothing from `vrp/`: `gen_data.py`, `train.py` and `eval_labels.py`
+take `--problem` from `registry.py`, which imports `training/<family>/family.py` only
+when one of its problems is asked for. A new problem adds a family module with
+`PROBLEMS`, `adapter(problem)`, `add_gen_args(parser)`, `instance_name(problem, args, seed)`,
+`make_record(args, adapter, seed, name, banned)`, `model_dims(problem)` (input widths and
+move count), `released(kind, problem)` and `ADAPTER_PREFIXES`, and one line in
+`registry.FAMILIES`. `jssp` is registered and waits for `training/jssp/family.py`.
 
 ## 3. Node and move data (appendix E)
 
@@ -135,6 +143,13 @@ solution (0.41).
 - `--budget-minutes`, `--max-epochs`; a checkpoint is always written at the end, in
   `<run-dir>/checkpoints/` in the released layout. The files under `model/` are never
   written.
+- `--train-only {all,adapter,PREFIXES}` trains a subset and freezes the rest: `adapter`
+  is the problem's declared input layers (`ADAPTER_PREFIXES`; on routing the cyclic
+  positional embedding and the graph embedding, 11,104 of 7.9 M parameters), or give
+  comma-separated name prefixes or globs. Frozen parameters stay out of the optimiser,
+  batch-norm layers with only frozen parameters stay in eval mode (running statistics
+  unchanged), and the optimiser starts fresh. The counts of trainable and total
+  parameters are logged. Default `all`, which is the previous behaviour.
 - `--seed` seeds Python, NumPy, torch and the sample stream (fixed given the number of
   data-loader workers); logged with the corpus manifest hash, commit and initial
   checkpoint hash in `<run-dir>/log.jsonl`.
