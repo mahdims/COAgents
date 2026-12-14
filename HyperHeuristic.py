@@ -122,7 +122,7 @@ class HyperHeuristic(Algorithm):
     
     def getTotalCost(self) -> float:
         if self.status:
-            return round(self.best.getTotalCost() * 1E2) / 1E2
+            return round(self.adapter.cost(self.best) * 1E2) / 1E2
         return float('inf')
 
     def getParam(self) -> ParameterReader:
@@ -335,7 +335,7 @@ class HyperHeuristic(Algorithm):
         if (self.alwaysAccept):
             return True
         
-        prob = math.exp(-1.0 / self.temperature * (tmp.getTotalCost() - current.getTotalCost()))
+        prob = math.exp(-1.0 / self.temperature * (self.adapter.cost(tmp) - self.adapter.cost(current)))
         if self.rand.random() < prob and prob!=1:
             return True
         return False
@@ -344,7 +344,7 @@ class HyperHeuristic(Algorithm):
     def solve(self, verbose : bool = True) :
         # Get problem data
         self.module.prepare()
-        self.history._init_constants(NUMBER_NODES=self.instance.nNodes, NUMBER_VEHICLES=self.instance.nVehicles,
+        self.history._init_constants(NUMBER_NODES=self.adapter.n_elements,
                                      MAX_SAMPLES=self.maxPSGsamples, MAX_SOLUTIONS=self.maxPSGsolutions,
                                      adapter=self.adapter)
 
