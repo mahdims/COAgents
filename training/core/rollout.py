@@ -1,0 +1,175 @@
+"""Rollout labels: the one generator for every problem (shared-modules plan, section 4).
+
+For a recorded state (one basin prefix at one moment of a run) it expands a few of the
+basin's solutions and stores, per (solution, move):
+
+    changed            the move changed the solution (its code)
+    key_after_move     search key after the move
+    key_after_descent  search key after the move and one descent sweep
+    price              CPU seconds of the move call
+    seed               seed the move ran with: hash(solution code, move id)
+
+plus, per solution, how many further moves the basin needed to reach its final minimum
+(the leave label), and, per state, its source tag, the incumbent key, cost_scale, run id
+and position. Keys are search keys (the float the core compares), not reported costs.
+
+It only calls the problem adapter (problems/base.py): new_solution, set_rng, copy_into,
+apply_move, embed (key in u[0, 0], code in t), and, when the adapter has them,
+search_key, descent_moves and cost_scale. It imports nothing problem-specific.
+
+Descent: one first-improvement sweep over adapter.descent_moves() (default: every move,
+in id order). Each move is tried once, in order, from the current solution; the result is
+kept when it lowers the key. Randomised moves run with the seed of (solution code, move
+id), so a label is reproducible and "pair already expanded" stays a valid mask.
+"""
+import dataclasses
+import hashlib
+import random
+import time
+import typing
+
+import numpy as np
+
+from training.core.corpus import Graph
+
+GENERATOR_VERSION = "rollout-1"
+SOURCES = ("jump_landing", "sweep_end", "warm_start", "perturbed_reference")
+
+
+def move_seed(code: np.ndarray, move_id: int) -> int:
+    """63-bit seed from a solution code and a move id."""
+    h = hashlib.blake2b(np.ascontiguousarray(code, dtype=np.int32).tobytes(), digest_size=8)
+    h.update(int(move_id).to_bytes(4, "little", signed=True))
+    return int.from_bytes(h.digest(), "little") >> 1
+
+
+def descent_spec(adapter) -> typing.Dict[str, typing.Any]:
+    """What the manifest records about the descent."""
+    moves = list(descent_moves(adapter))
+    return {"moves": moves, "order": "as listed", "sweeps": 1, "rule": "first improvement",
+            "declared_by_adapter": hasattr(adapter, "descent_moves")}
+
+
+def descent_moves(adapter) -> typing.Sequence[int]:
+    f = getattr(adapter, "descent_moves", None)
+    return tuple(f()) if f is not None else tuple(range(adapter.n_moves))
+
+
+class Rollout:
+    """Labels solutions of one problem instance through its adapter."""
+
+    def __init__(self, adapter):
+        self.adapter = adapter
+        self.n_moves = int(adapter.n_moves)
+        self.descent = descent_moves(adapter)
+        f = getattr(adapter, "cost_scale", None)
+        self.cost_scale = float(f()) if f is not None else 1.0
+        self._scratch = adapter.new_solution()
+
+    # ---- basic reads ---------------------------------------------------------
+    def key(self, sol) -> float:
+        f = getattr(self.adapter, "search_key", None)
+        return float(f(sol)) if f is not None else float(self.adapter.embed(sol).u[0, 0])
+
+    def code(self, sol) -> np.ndarray:
+        return np.asarray(self.adapter.embed(sol).t, dtype=np.int32)
+
+    def copy(self, sol):
+        out = self.adapter.new_solution()
+        self.adapter.copy_into(out, sol)
+        return out
+
+    def apply(self, sol, move_id: int, seed: int) -> float:
+        """Apply move_id to sol in place with its seed; returns CPU seconds."""
+        self.adapter.set_rng(sol, random.Random(seed))
+        np.random.seed(seed % (2 ** 32))  # moves that draw from the global NumPy generator
+        t = time.process_time()
+        self.adapter.apply_move(int(move_id), sol)
+        return time.process_time() - t
+
+    # ---- labels --------------------------------------------------------------
+    def descend(self, sol) -> typing.Tuple[typing.Any, float]:
+        """One first-improvement sweep from sol (not modified). Returns (end, key)."""
+        cur, cur_key = self.copy(sol), self.key(sol)
+        for m in self.descent:
+            trial = self.copy(cur)
+            self.apply(trial, m, move_seed(self.code(cur), m))
+            k = self.key(trial)
+            if k < cur_key:
+                cur, cur_key = trial, k
+        return cur, cur_key
+
+    def label(self, sol, moves: typing.Optional[typing.Sequence[int]] = None) -> typing.Dict[str, np.ndarray]:
+        """Per-move labels for one solution; moves not in `moves` are left NaN / False / -1."""
+        n = self.n_moves
+        out = {"changed": np.zeros(n, bool), "key_after_move": np.full(n, np.nan),
+               "key_after_descent": np.full(n, np.nan), "price": np.full(n, np.nan),
+               "seed": np.full(n, -1, np.int64)}
+        code = self.code(sol)
+        for m in (range(n) if moves is None else moves):
+            s = move_seed(code, m)
+            after = self.copy(sol)
+            out["price"][m] = self.apply(after, m, s)
+            out["seed"][m] = s
+            out["changed"][m] = not np.array_equal(self.code(after), code)
+            out["key_after_move"][m] = self.key(after)
+            out["key_after_descent"][m] = self.descend(after)[1]
+        return out
+
+
+@dataclasses.dataclass
+class State:
+    """One sampled state: a basin prefix at one moment of a run."""
+    source: str                 # one of SOURCES
+    incumbent_key: float        # best key of the run at that moment
+    run_id: int
+    position: int               # moves made in the run before this state
+    parent: np.ndarray          # [n] parent index in the basin, -1 for the root
+    move: np.ndarray            # [n] move that made the solution (n_moves for a jump / root)
+    solutions: typing.Sequence[typing.Any]   # adapter solutions, creation order
+
+    def __post_init__(self):
+        if self.source not in SOURCES:
+            raise ValueError(f"unknown state source {self.source!r}")
+
+
+def basin_leave_labels(keys: np.ndarray, basin_final_min: typing.Optional[float] = None,
+                       final_min_position: typing.Optional[int] = None) -> typing.Tuple[float, np.ndarray]:
+    """Final minimum key of the basin and, per solution, the further moves until it was reached
+    (0 once it has been). Defaults to the recorded prefix when the basin's continuation is not given."""
+    keys = np.asarray(keys, dtype=np.float64)
+    if basin_final_min is None:
+        final_min_position = int(np.argmin(keys))
+        basin_final_min = float(keys[final_min_position])
+    pos = np.arange(len(keys))
+    return float(basin_final_min), np.maximum(0, int(final_min_position) - pos).astype(np.int32)
+
+
+def label_state(ro: Rollout, st: State, rng: random.Random, expand: int = 3,
+                basin_final_min: typing.Optional[float] = None,
+                final_min_position: typing.Optional[int] = None) -> Graph:
+    """Expand `expand` solutions of the state (the newest one always, the rest at random) and
+    return the corpus graph. Unexpanded rows keep NaN / False / -1 labels; `expanded` says which."""
+    n, nm = len(st.solutions), ro.n_moves
+    keys = np.array([ro.key(s) for s in st.solutions])
+    codes = np.stack([ro.code(s) for s in st.solutions])
+    chosen = {n - 1} | set(rng.sample(range(n - 1), min(max(expand - 1, 0), n - 1)))
+    ex = {k: np.full((n, nm), v, dtype=d) for k, v, d in
+          (("changed", False, bool), ("key_after_move", np.nan, np.float64),
+           ("key_after_descent", np.nan, np.float64), ("price", np.nan, np.float64), ("seed", -1, np.int64))}
+    for i in sorted(chosen):
+        for k, v in ro.label(st.solutions[i]).items():
+            ex[k][i] = v
+    expanded = np.zeros(n, bool)
+    expanded[list(chosen)] = True
+    best_move = np.full(n, nm, np.int64)
+    for i in chosen:
+        best_move[i] = int(np.nanargmin(ex["key_after_descent"][i]))
+    final_min, to_min = basin_leave_labels(keys, basin_final_min, final_min_position)
+    extra = dict(ex, expanded=expanded, moves_to_basin_min=to_min,
+                 basin_final_min=np.array([final_min]), incumbent_key=np.array([st.incumbent_key]),
+                 cost_scale=np.array([ro.cost_scale]), run_id=np.array([st.run_id], np.int64),
+                 position=np.array([st.position], np.int64),
+                 source=np.array([SOURCES.index(st.source)], np.int8))
+    return Graph("rollout", np.asarray(st.parent, np.int64), np.asarray(st.move, np.int64), keys,
+                 best_move, codes.astype(np.int32), extra)
