@@ -21,3 +21,8 @@ reviewer and the auditor.
 6. Plus the existing rules: options off by default for new behaviour, no protected
    paths, no reading of references, every choice between variants in a ledgered run,
    a reviewer's verdict on each card before implementation.
+7. **Improve the learned modules; do not remove them** (Mahdi, 2026-12-14). Ablation
+   arms that drop a network (e.g. `descend3-nonet`, which beat the move network at T2 in
+   round 2) are diagnoses and bars to beat, never changes to keep. Ideas should target
+   the module's shortcomings: cost per call, input features, labels, training. The
+   shared, problem-agnostic move and jump networks are the method's core.
