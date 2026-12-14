@@ -40,8 +40,14 @@ def write_incumbent(out_dir: str, routes) -> None:
 
 def main():
     args = parse_args()
+    import random
+    import numpy as np
     import torch as th
     th.set_num_threads(args.threads)
+    # Parts of the search draw from the global generators, not only from the solver's own.
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    th.manual_seed(args.seed)
 
     from InstanceReader import InstanceReader
     from HyperHeuristic import HyperHeuristic
