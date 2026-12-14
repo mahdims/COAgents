@@ -43,22 +43,20 @@ class CheckerTest(unittest.TestCase):
         # 100 pp for 1 s, 10 pp for 1 s, 0 pp for 2 s, over T = 4
         self.assertAlmostEqual(stats.primal_integral_pp(curve, 100.0, 4.0), 27.5)
 
+    def test_memory_allowance_and_keep_rule(self):
+        from autoresearch.harness import batch
+        assert batch.memory_allowance() == 1.05
+        assert abs(batch.memory_allowance(0.30) - 1.30) < 1e-12
+        gain = {"n": 100, "mean": -1.0, "lo": -1.3, "hi": -0.7, "by_stratum":
+                {"cvrp50": -1.0, "cvrp100": -1.0, "vrptw50": -1.0, "vrptw100": -1.0}}
+        arm = {"failures": 0, "violations": 0}
+        def decide(ratio, trade=None):
+            comp = {"gap": gain, "pi": gain, "memory": {"ratio": ratio, "allowed": batch.memory_allowance(trade)}}
+            return batch.decide(comp, arm, "gap", True, "T3mac")
+        assert decide(1.04).startswith("keep")
+        assert decide(1.06).startswith("reject: peak memory")
+        assert decide(1.29, 0.30).startswith("keep")
+        assert decide(1.31, 0.30).startswith("reject: peak memory")
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_memory_allowance_and_keep_rule():
-    from autoresearch.harness import batch
-    assert batch.memory_allowance() == 1.05
-    assert abs(batch.memory_allowance(0.30) - 1.30) < 1e-12
-    gain = {"n": 100, "mean": -1.0, "lo": -1.3, "hi": -0.7, "by_stratum":
-            {"cvrp50": -1.0, "cvrp100": -1.0, "vrptw50": -1.0, "vrptw100": -1.0}}
-    arm = {"failures": 0, "violations": 0}
-    def decide(ratio, trade=None):
-        comp = {"gap": gain, "pi": gain, "memory": {"ratio": ratio, "allowed": batch.memory_allowance(trade)}}
-        return batch.decide(comp, arm, "gap", True, "T3mac")
-    assert decide(1.04).startswith("keep")
-    assert decide(1.06).startswith("reject: peak memory")
-    assert decide(1.29, 0.30).startswith("keep")
-    assert decide(1.31, 0.30).startswith("reject: peak memory")
