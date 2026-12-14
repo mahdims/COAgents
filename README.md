@@ -309,15 +309,21 @@ COAgents/
 ├── pRunHH.py               # parallel multi-GPU benchmark driver (main entry point)
 ├── RunHH.py                # solve a single instance
 ├── show_stats.py           # aggregate a result CSV
-├── HyperHeuristic.py       # search loop; NSA/MSA/JA decoders (predictMove, predictJump, predictBeam)
-├── historyHH.py            # Partial Search Graph: embedding, storage, pruning, batching
-├── beamHH.py               # constrained partial beam search (Algorithm 1)
-├── distoryHH.py            # heat-map guided ruin-and-repair utilities
-├── heuristics/
-│   ├── VRPSolution.py      # solution representation, feasibility, the 19 low-level operators
-│   ├── ALNS*.py            # adaptive large-neighbourhood search (warm start / baseline)
-│   ├── InstanceReader.py   # Solomon-format parser + PyVRP data builder
-│   └── Algorithm.py        # solver base class
+├── core/                   # problem-independent search (see docs/ideas/repo-layout.md)
+│   ├── HyperHeuristic.py   # search loop; NSA/MSA/JA decoders (predictMove, predictJump, predictBeam)
+│   └── historyHH.py        # Partial Search Graph: embedding, storage, pruning, batching
+├── problems/
+│   ├── base.py             # ProblemAdapter and ProblemModule interfaces
+│   ├── vrp/                # CVRP and VRPTW
+│   │   ├── __init__.py     # VRPAdapter, VRPHeatmapModule (jump)
+│   │   ├── beamHH.py       # constrained partial beam search (Algorithm 1)
+│   │   ├── distoryHH.py    # heat-map guided ruin-and-repair utilities
+│   │   └── heuristics/
+│   │       ├── VRPSolution.py      # solution representation, feasibility, the 19 low-level operators
+│   │       ├── ALNS*.py            # adaptive large-neighbourhood search (warm start / baseline)
+│   │       ├── InstanceReader.py   # Solomon-format parser + PyVRP data builder
+│   │       └── Algorithm.py        # solver base class
+│   └── jssp/               # job shop: adapter, moves, schedule, SLIM jump, weights/
 ├── model/
 │   ├── model.py            # HeuristicNet: Node + Move Selection Agents
 │   ├── layerE2E.py         # E2ENet: Jump Agent
@@ -356,9 +362,9 @@ Checkpoint loading picks the highest epoch in the matching directory (`model/inf
 ## Extending COAgents
 
 - **New problem variant.** Swap or retune the E2E layer (`model/layer_DACT.py`) and the per-customer features in `historyHH.embed_sample`; the GGCN–Transformer core and the agents stay unchanged.
-- **Add a low-level heuristic.** Implement it on `Solution` in `heuristics/VRPSolution.py`, register it in `historyHH.applyHeuristics` and `heuristics/ALNSLocal.py`, and raise `PARAM_NEDGES_TYPE` in `model/datastructures.py`. The move-embedding table grows, so the selection agents need retraining.
+- **Add a low-level heuristic.** Implement it on `Solution` in `problems/vrp/heuristics/VRPSolution.py`, register it in `historyHH.applyHeuristics` and `problems/vrp/heuristics/ALNSLocal.py`, and raise `PARAM_NEDGES_TYPE` in `model/datastructures.py`. The move-embedding table grows, so the selection agents need retraining.
 - **Change the jump policy.** Stagnation threshold, the greedy → Hellinger switch and the beam trigger are in `HyperHeuristic.solve`. A heat-map guided ruin-and-repair alternative (`predictdistroy`) is already implemented.
-- **Different instance format.** Subclass `heuristics/ParameterReader.py` or adapt `InstanceReader.read`.
+- **Different instance format.** Subclass `problems/vrp/heuristics/ParameterReader.py` or adapt `InstanceReader.read`.
 
 ---
 

@@ -1,7 +1,7 @@
 # Repository layout: a shared core and one folder per problem
 
 Status: agreed with Mahdi on 2026-12-14. Step 1 (this document and the layering
-check) is in place; the folder move (step 2) is planned below and is not done yet.
+check) and step 2 (the folder move) are done.
 
 ## Why
 
