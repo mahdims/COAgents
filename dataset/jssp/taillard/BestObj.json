@@ -1,0 +1,562 @@
+{
+ "ta01": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1231,
+  "lower": 1231,
+  "optimal": true
+ },
+ "ta02": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1244,
+  "lower": 1244,
+  "optimal": true
+ },
+ "ta03": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1218,
+  "lower": 1218,
+  "optimal": true
+ },
+ "ta04": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1175,
+  "lower": 1175,
+  "optimal": true
+ },
+ "ta05": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1224,
+  "lower": 1224,
+  "optimal": true
+ },
+ "ta06": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1238,
+  "lower": 1238,
+  "optimal": true
+ },
+ "ta07": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1227,
+  "lower": 1227,
+  "optimal": true
+ },
+ "ta08": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1217,
+  "lower": 1217,
+  "optimal": true
+ },
+ "ta09": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1274,
+  "lower": 1274,
+  "optimal": true
+ },
+ "ta10": {
+  "jobs": 15,
+  "machines": 15,
+  "cost": 1241,
+  "lower": 1241,
+  "optimal": true
+ },
+ "ta11": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1361,
+  "lower": 1323,
+  "optimal": false
+ },
+ "ta12": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1367,
+  "lower": 1351,
+  "optimal": false
+ },
+ "ta13": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1342,
+  "lower": 1282,
+  "optimal": false
+ },
+ "ta14": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1345,
+  "lower": 1345,
+  "optimal": true
+ },
+ "ta15": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1340,
+  "lower": 1304,
+  "optimal": false
+ },
+ "ta16": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1360,
+  "lower": 1302,
+  "optimal": false
+ },
+ "ta17": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1462,
+  "lower": 1462,
+  "optimal": true
+ },
+ "ta18": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1396,
+  "lower": 1369,
+  "optimal": false
+ },
+ "ta19": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1335,
+  "lower": 1297,
+  "optimal": false
+ },
+ "ta20": {
+  "jobs": 20,
+  "machines": 15,
+  "cost": 1351,
+  "lower": 1318,
+  "optimal": false
+ },
+ "ta21": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1644,
+  "lower": 1539,
+  "optimal": false
+ },
+ "ta22": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1600,
+  "lower": 1511,
+  "optimal": false
+ },
+ "ta23": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1557,
+  "lower": 1472,
+  "optimal": false
+ },
+ "ta24": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1647,
+  "lower": 1602,
+  "optimal": false
+ },
+ "ta25": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1595,
+  "lower": 1504,
+  "optimal": false
+ },
+ "ta26": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1645,
+  "lower": 1539,
+  "optimal": false
+ },
+ "ta27": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1680,
+  "lower": 1616,
+  "optimal": false
+ },
+ "ta28": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1614,
+  "lower": 1591,
+  "optimal": false
+ },
+ "ta29": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1635,
+  "lower": 1514,
+  "optimal": false
+ },
+ "ta30": {
+  "jobs": 20,
+  "machines": 20,
+  "cost": 1584,
+  "lower": 1473,
+  "optimal": false
+ },
+ "ta31": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1764,
+  "lower": 1764,
+  "optimal": true
+ },
+ "ta32": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1796,
+  "lower": 1774,
+  "optimal": false
+ },
+ "ta33": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1793,
+  "lower": 1778,
+  "optimal": false
+ },
+ "ta34": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1829,
+  "lower": 1828,
+  "optimal": false
+ },
+ "ta35": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 2007,
+  "lower": 2007,
+  "optimal": true
+ },
+ "ta36": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1819,
+  "lower": 1819,
+  "optimal": true
+ },
+ "ta37": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1778,
+  "lower": 1771,
+  "optimal": false
+ },
+ "ta38": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1673,
+  "lower": 1673,
+  "optimal": true
+ },
+ "ta39": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1795,
+  "lower": 1795,
+  "optimal": true
+ },
+ "ta40": {
+  "jobs": 30,
+  "machines": 15,
+  "cost": 1674,
+  "lower": 1631,
+  "optimal": false
+ },
+ "ta41": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 2018,
+  "lower": 1859,
+  "optimal": false
+ },
+ "ta42": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 1956,
+  "lower": 1867,
+  "optimal": false
+ },
+ "ta43": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 1859,
+  "lower": 1809,
+  "optimal": false
+ },
+ "ta44": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 1984,
+  "lower": 1927,
+  "optimal": false
+ },
+ "ta45": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 2000,
+  "lower": 1997,
+  "optimal": false
+ },
+ "ta46": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 2021,
+  "lower": 1940,
+  "optimal": false
+ },
+ "ta47": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 1903,
+  "lower": 1789,
+  "optimal": false
+ },
+ "ta48": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 1952,
+  "lower": 1912,
+  "optimal": false
+ },
+ "ta49": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 1968,
+  "lower": 1915,
+  "optimal": false
+ },
+ "ta50": {
+  "jobs": 30,
+  "machines": 20,
+  "cost": 1926,
+  "lower": 1807,
+  "optimal": false
+ },
+ "ta51": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2760,
+  "lower": 2760,
+  "optimal": true
+ },
+ "ta52": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2756,
+  "lower": 2756,
+  "optimal": true
+ },
+ "ta53": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2717,
+  "lower": 2717,
+  "optimal": true
+ },
+ "ta54": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2839,
+  "lower": 2839,
+  "optimal": true
+ },
+ "ta55": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2679,
+  "lower": 2679,
+  "optimal": true
+ },
+ "ta56": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2781,
+  "lower": 2781,
+  "optimal": true
+ },
+ "ta57": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2943,
+  "lower": 2943,
+  "optimal": true
+ },
+ "ta58": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2885,
+  "lower": 2885,
+  "optimal": true
+ },
+ "ta59": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2655,
+  "lower": 2655,
+  "optimal": true
+ },
+ "ta60": {
+  "jobs": 50,
+  "machines": 15,
+  "cost": 2723,
+  "lower": 2723,
+  "optimal": true
+ },
+ "ta61": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2868,
+  "lower": 2868,
+  "optimal": true
+ },
+ "ta62": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2869,
+  "lower": 2869,
+  "optimal": true
+ },
+ "ta63": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2755,
+  "lower": 2755,
+  "optimal": true
+ },
+ "ta64": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2702,
+  "lower": 2702,
+  "optimal": true
+ },
+ "ta65": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2725,
+  "lower": 2725,
+  "optimal": true
+ },
+ "ta66": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2845,
+  "lower": 2845,
+  "optimal": true
+ },
+ "ta67": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2825,
+  "lower": 2825,
+  "optimal": true
+ },
+ "ta68": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2784,
+  "lower": 2784,
+  "optimal": true
+ },
+ "ta69": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 3071,
+  "lower": 3071,
+  "optimal": true
+ },
+ "ta70": {
+  "jobs": 50,
+  "machines": 20,
+  "cost": 2995,
+  "lower": 2995,
+  "optimal": true
+ },
+ "ta71": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5464,
+  "optimal": false
+ },
+ "ta72": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5181,
+  "optimal": false
+ },
+ "ta73": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5552,
+  "optimal": false
+ },
+ "ta74": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5339,
+  "optimal": false
+ },
+ "ta75": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5392,
+  "optimal": false
+ },
+ "ta76": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5342,
+  "optimal": false
+ },
+ "ta77": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5436,
+  "optimal": false
+ },
+ "ta78": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5394,
+  "optimal": false
+ },
+ "ta79": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5358,
+  "optimal": false
+ },
+ "ta80": {
+  "jobs": 100,
+  "machines": 20,
+  "cost": null,
+  "lower": 5183,
+  "optimal": false
+ }
+}
