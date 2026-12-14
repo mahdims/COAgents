@@ -71,6 +71,10 @@ class CheckerTest(unittest.TestCase):
         self.assertTrue(d(comp(-0.3, -0.5, -0.1), 10).startswith("keep"))        # small gain, small diff
         self.assertTrue(d(comp(+0.05, -0.1, +0.12), -40).startswith("keep: simplification"))
         self.assertTrue(d(comp(+0.1, -0.1, +0.3), -40).startswith("reject"))    # simpler but worse
+        cvrp_only = comp(+0.05, -0.1, +0.12)
+        for m in ("gap", "pi"):
+            cvrp_only[m] = dict(cvrp_only[m], by_stratum={"cvrp50": 0.05, "cvrp100": 0.05})
+        self.assertTrue(d(cvrp_only, -40).startswith("inconclusive"))           # coverage first
 
 if __name__ == "__main__":
     unittest.main()

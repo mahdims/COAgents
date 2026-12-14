@@ -484,7 +484,11 @@ def decide(comp, arm, metric, decides, tier_name, flags=(), net_lines=None):
         if tgt["mean"] >= 0:
             return "reject"
         return f"go on, but peak memory x{mem['ratio']:.2f} is over the margin" if mem_over else "go on"
-    # Holdout keep rule (T3mac, T3fir)
+    # Holdout keep rule (T3mac, T3fir). Both problems must be on the holdout, whatever
+    # the kind of change.
+    problems = {k.rstrip("0123456789") for k in tgt["by_stratum"]}
+    if problems != {"cvrp", "vrptw"}:
+        return f"inconclusive: holdout covers only {sorted(problems)}; rule 5 needs both problems"
     simpler = net_lines is not None and net_lines < 0
     if simpler and tgt["hi"] <= MARGIN_PP and (not other or other["hi"] <= MARGIN_PP) and not mem_over:
         # A simplification only has to lose nothing beyond the margin.
@@ -498,9 +502,6 @@ def decide(comp, arm, metric, decides, tier_name, flags=(), net_lines=None):
     if mem_over:
         return f"reject: peak memory x{mem['ratio']:.2f}, over the allowed x{mem['allowed']:.2f} (declare a trade in the card)"
     st = tgt["by_stratum"]
-    problems = {k.rstrip("0123456789") for k in st}
-    if problems != {"cvrp", "vrptw"}:
-        return f"inconclusive: holdout covers only {sorted(problems)}; rule 5 needs both problems"
     for prob in problems:
         if not any(v < 0 for k, v in st.items() if k.startswith(prob)):
             return f"reject: no gain on {prob} (rule 5)"
