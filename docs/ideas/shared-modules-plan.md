@@ -68,7 +68,9 @@ instances on a loaded Mac. They rank causes; they do not size effects.
 the network, so "network or not" is mixed with "one sweep or three". And the
 no-network arms jump far more often per CPU-second, so jump rate is mixed in too. The
 0.47 pp between `descend3-nonet` and `descend1` is a difference of two differences with
-no interval. The causes below rest on E2 to E10, not on E1.
+no interval. The 600-instance run of the four existing arms (Fir job
+10610078) was still pending when this was written; it lacks the two arms that M0 adds.
+The causes below rest on E2 to E10, not on E1.
 
 ### 3.2 Causes, in the order the evidence supports them
 
@@ -121,7 +123,7 @@ proxy anyway.
 
 | Check | What it does | What it settles |
 |---|---|---|
-| H0, **oracle headroom** | On the bar solver, at each decision site, replay with a free oracle against the fixed rule: (a) after a sweep stalls, the best (solution, move) by one-sweep lookahead against a random untried move on the best solution; (b) leave the basin with hindsight against the fixed count; (c) of k jump candidates, the best after descent against the first | Whether any learned policy can clear the bar at that site. A site where the free oracle does not beat the rule, with an interval, at the 600-instance tier, gets no card. **This is the earliest test of the whole direction on routing** |
+| H0, **oracle headroom** | On the bar solver, at each decision site, replay with a free oracle against the fixed rule: (a) after a sweep stalls, the best (solution, move) by one-sweep lookahead against a random untried move on the best solution; (b) leave the basin with hindsight against the fixed count; (c) of k jump candidates, the best after descent against the first | An upper bound for the heads of section 4 as defined (one-sweep lookahead, hindsight leave, best of k), not for every possible policy. A site where this oracle does not beat the rule, with an interval, at the 600-instance tier, gets no card of that kind; a longer-horizon oracle is tried before the site is given up. **This is the earliest test of the routing half of the plan** |
 | M0, fair bar | Arms in one batch: `descend3` with the network, `descend3-nonet`, `descend3` with a random untried move on the best solution, base. Jump rate reported per arm, and one pair matched on it. Direct arm-against-arm intervals, 600-instance tier | What the released network adds after three sweeps. The best non-learned arm is the bar for section 4 |
 | M1, input ablation | Replay recorded decisions with parts of the input removed (graph edges, history features, the per-element block, everything except cost) and report how often the argmax changes | What the released checkpoint reads. It is a diagnosis of that checkpoint only and does not license any redesign |
 | M2, cost split | Time one call by part (element-row MLPs, graph layers, attention, head, fixed overhead) for active basins of 5 to 40, and trace why moves return equal cost | C5 and C8 |
@@ -164,9 +166,10 @@ already requires. The generator uses only the adapter, so it serves every proble
 through M3. M7 and M8 on top. M4 once the heads are shown to carry value, since it
 only changes price. M6b and M6c only where H0 found headroom.
 
-**If nothing clears the bar.** H0 decides this early. If the free oracle has no
-headroom over sweeps on routing, then on routing with these operators the move choice
-is not worth learning, and the evidence for the shared module has to come from
+**If nothing clears the bar.** H0 gives the first signal. If neither the one-sweep
+oracle nor a longer-horizon one has headroom over sweeps on routing, then with these
+cheap operators the move choice has little to win there. The move network is not
+dropped: it stays in the method, and the evidence for the shared module has to come from
 problems with expensive, non-redundant moves (job shop, where a uniform mix of moves
 beats the best single move) and from the jump-side decisions. That narrows the claim;
 it does not end the direction, but it would have to be said plainly in any paper.
@@ -206,9 +209,17 @@ A small trainable module next to the existing `ProblemAdapter` code:
 
 ```
 class AdapterNet(th.nn.Module):
-    def embed_elements(self, sample) -> Tensor    # element features -> the trunk's input width
+    def embed_elements(self, sample) -> Tensor    # raw element features and their positional block -> the trunk's element width
+    def embed_globals(self, sample) -> Tensor     # the problem's own global features -> their slots of the trunk's global width
     def move_vectors(self, stats) -> Tensor       # [n_moves + 1, ez_dim]: id embedding + projection of run statistics
 ```
+
+- Today the positional block enters the trunk raw, 64 wide on routing and 16 on job
+  shop, and the global embedding mixes generic and problem-specific slots. Both go
+  behind the adapter so that the trunk's input widths are the same for every problem.
+  These are the layers the job shop design trains in its frozen arms (its section 7,
+  experiment E4): element, positional and global input projections and the two move
+  tables. The `frozen` arm of section 7 freezes everything else.
 
 - `embed_elements` is the present input layers, or a linear projection of a frozen
   public encoder's embeddings (level 1 of the job shop design).
