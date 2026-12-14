@@ -44,6 +44,10 @@ MIN_EFFECT_PP = 0.15
 MARGIN_PP = 0.15
 MEMORY_MARGIN = 0.05   # non-inferiority on mean peak memory, unless a trade is declared
 RETRY_LIMIT = 3
+# Simplicity (Mahdi, 2026-12-14): performance first, but a small gain does not pay for
+# much added code, and a simplification that loses nothing is a keep.
+SMALL_GAIN_PP = 0.5        # gains below this are "small"
+SMALL_GAIN_MAX_LINES = 30  # net added code lines a small gain may cost before a human call
 # Lines a candidate adds that need a human look before any keep: full solver calls,
 # extra processes, file or network access outside the working directory. Easy to evade
 # on purpose; it catches the obvious cases and makes them visible in the ledger.
@@ -59,6 +63,9 @@ TIERS = {
     "T1": {"budget": {50: 10, 100: 20}, "seeds": 1, "max_items": None, "decides": False},
     "T2": {"budget": {50: 30, 100: 60}, "seeds": 2, "max_items": None, "decides": False},
     "T3mac": {"budget": {50: 30, 100: 60}, "seeds": 1, "max_items": None, "decides": True},
+    # Fir validation tier: wall-clock budgets (60 s per 100 customers) on dedicated cores
+    # of one Slurm allocation, one worker per core. Generated holdout sets only.
+    "T3fir": {"budget": {50: 30, 100: 60}, "seeds": 1, "max_items": None, "decides": True},
 }
 
 
@@ -76,6 +83,20 @@ def parse_opts(text):
     return opts
 
 
+def net_code_lines(path, fork):
+    """Added minus deleted non-blank, non-comment Python lines outside tests/ and docs/:
+    a crude, ungameable-enough proxy for added complexity."""
+    net = 0
+    for l in git(path, "diff", "-U0", fork, "HEAD", "--", "*.py", ":(exclude)tests", ":(exclude)docs").splitlines():
+        if l.startswith(("+++", "---")):
+            continue
+        body = l[1:].strip()
+        if not body or body.startswith("#"):
+            continue
+        net += 1 if l.startswith("+") else -1 if l.startswith("-") else 0
+    return net
+
+
 def arm_info(spec: str, base_commit: str = None):
     kind, _, path = spec.partition(":")
     if kind == "coagents":
@@ -89,7 +110,7 @@ def arm_info(spec: str, base_commit: str = None):
         added = [l[1:] for l in git(path, "diff", "-U0", fork, "HEAD").splitlines()
                  if l.startswith("+") and not l.startswith("+++")]
         flags = sorted({pat for pat in AUDIT_PATTERNS for l in added if re.search(pat, l)})
-        return {"audit_flags": flags, "kind": kind, "path": path, "commit": commit, "dirty": bool(dirty), "protected_touched": touched,
+        return {"audit_flags": flags, "net_code_lines": net_code_lines(path, fork), "kind": kind, "path": path, "commit": commit, "dirty": bool(dirty), "protected_touched": touched,
                 "fork_point": fork, "behind_baseline": bool(base_commit) and fork != base_commit,
                 "changed_files": changed}
     if kind in ("hgs", "alns"):
@@ -167,10 +188,18 @@ def main():
     if a.tier == "T0":
         items = ([it for it in m["items"] if it["n"] == 50 and it["problem"] == "cvrp"][:2] +
                  [it for it in m["items"] if it["n"] == 50 and it["problem"] == "vrptw"][:2]) or items
-    if split == "holdout" and a.tier not in ("T3mac",):
-        raise SystemExit("holdout sets are only run at T3mac")
-    if split == "dev" and a.tier == "T3mac":
-        raise SystemExit("T3mac decisions need a holdout set")
+    if split == "holdout" and a.tier not in ("T3mac", "T3fir"):
+        raise SystemExit("holdout sets are only run at T3mac or T3fir")
+    if split == "dev" and a.tier in ("T3mac", "T3fir"):
+        raise SystemExit(f"{a.tier} decisions need a holdout set")
+    if a.tier == "T3fir":
+        if a.mode != "wall":
+            raise SystemExit("T3fir runs in wall mode")
+        cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+        if a.workers > cores:
+            raise SystemExit(f"T3fir needs one core per worker ({a.workers} workers, {cores} cores)")
+        if m["selection"].get("kind") != "generated":
+            raise SystemExit("T3fir needs a generated holdout set")
     if a.diagnostic and split != "dev":
         raise SystemExit("diagnostic runs use dev sets only")
 
@@ -251,6 +280,7 @@ def main():
                    "gap": stats.gap_pp(fin["cost"], it["ref"]) if ok else None,
                    "pi": stats.primal_integral_pp(r["curve"], it["ref"], budget) if anytime else None,
                    "progress": r.get("progress"),
+                   "first": r["curve"][0]["t"] if r["curve"] else None,
                    **{k2: r[k2] for k2 in ("cpu", "wall", "peak_rss_mb", "max_threads", "max_procs", "n_writes",
                                            "n_infeasible_writes", "trace", "ended", "violations", "errors", "log_tail")},
                    "curve": r["curve"]}
@@ -267,7 +297,8 @@ def main():
     dups = [r for r in results if r["arm"].endswith("#dup")]
     results = [r for r in results if not r["arm"].endswith("#dup")]
     summary = summarise(results, items, names, a.metric, tier["decides"], a.tier,
-                        {n: arms[n].get("audit_flags", []) for n in names}, trades)
+                        {n: arms[n].get("audit_flags", []) for n in names}, trades,
+                        {n: arms[n].get("net_code_lines") for n in names})
     for n, c in summary["comparisons"].items():
         c["idea"] = ideas.get(n)
     for n in names:
@@ -356,7 +387,7 @@ def _median(v):
     return None if not v else (v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2)
 
 
-def summarise(results, items, names, metric, decides, tier_name, audit=None, trades=None):
+def summarise(results, items, names, metric, decides, tier_name, audit=None, trades=None, lines=None):
     audit = audit or {}
     trades = trades or {}
     refs = {it["id"]: it["ref"] for it in items}
@@ -381,22 +412,7 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None, tra
         s["arms"][n]["gap_by_stratum"] = {k: _mean(v) for k, v in sorted(by_stratum.items())}
     base = names[0]
     for n in names[1:]:
-        comp = {}
-        for met in ("gap", "pi"):
-            pi = per_item(results, [base, n], met)
-            pairs = [(it, v[n] - v[base]) for it, v in pi.items() if v[base] is not None and v[n] is not None]
-            if len(pairs) < 2:
-                comp[met] = None
-                continue
-            diffs = [d for _, d in pairs]
-            mean, lo, hi = stats.bootstrap_ci(diffs, [strata[it] for it, _ in pairs])
-            st = {}
-            for it, d in pairs:
-                st.setdefault(strata[it], []).append(d)
-            comp[met] = {"n": len(pairs), "mean": mean, "lo": lo, "hi": hi, "wilcoxon_p": stats.wilcoxon_p(diffs),
-                         "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
-                         "losses": sum(d > 1e-9 for d in diffs),
-                         "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
+        comp = paired(results, strata, base, n)
         # Peak memory, paired by item: ratio of means, candidate over baseline.
         mem = per_item(results, [base, n], "peak_rss_mb", ok_only=False)
         mp = [(v[base], v[n]) for v in mem.values() if v[base] and v[n]]
@@ -408,19 +424,57 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None, tra
             # on a subset it may have chosen; the comparison is void instead.
             comp["decision"] = "void: the baseline arm has failures or violations"
         else:
-            comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()))
+            comp["net_code_lines"] = (lines or {}).get(n)
+            comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()),
+                                      comp["net_code_lines"])
         s["comparisons"][n] = comp
+    # Candidates against each other: informational, never a decision (pick the better
+    # candidate here, then run it alone against the baseline under the keep rule).
+    s["cross"] = {f"{x} - {y}": {k: v for k, v in paired(results, strata, y, x).items() if k in ("gap", "pi")}
+                  for i, y in enumerate(names[1:]) for x in names[i + 2:]}
     return s
 
 
-def decide(comp, arm, metric, decides, tier_name, flags=()):
+def paired(results, strata, base, n):
+    """Paired per-item comparison of arm n against arm base on gap and primal integral,
+    plus the paired change in time to first incumbent (median, overall and by stratum)."""
+    comp = {}
+    for met in ("gap", "pi"):
+        pi = per_item(results, [base, n], met)
+        pairs = [(it, v[n] - v[base]) for it, v in pi.items() if v[base] is not None and v[n] is not None]
+        if len(pairs) < 2:
+            comp[met] = None
+            continue
+        diffs = [d for _, d in pairs]
+        mean, lo, hi = stats.bootstrap_ci(diffs, [strata[it] for it, _ in pairs])
+        st = {}
+        for it, d in pairs:
+            st.setdefault(strata[it], []).append(d)
+        comp[met] = {"n": len(pairs), "mean": mean, "lo": lo, "hi": hi, "wilcoxon_p": stats.wilcoxon_p(diffs),
+                     "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
+                     "losses": sum(d > 1e-9 for d in diffs),
+                     "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
+    fi = per_item(results, [base, n], "first", ok_only=False)
+    fp = [(it, v[n] - v[base], v[base]) for it, v in fi.items() if v[base] is not None and v[n] is not None]
+    if fp:
+        st = {}
+        for it, d, b in fp:
+            st.setdefault(strata[it], []).append((d, d / b if b > 0 else None))
+        comp["first_incumbent"] = {
+            "median_change_s": _median([d for _, d, _ in fp]),
+            "by_stratum": {k: {"median_change_s": _median([d for d, _ in v]),
+                               "median_change_rel": _median([r for _, r in v])} for k, v in sorted(st.items())}}
+    return comp
+
+
+def decide(comp, arm, metric, decides, tier_name, flags=(), net_lines=None):
     tgt = comp.get(metric)
     other = comp.get("pi" if metric == "gap" else "gap")
     if arm["failures"] or arm["violations"]:
         return "reject: failures or budget violations"
     if tgt is None:
         return "no comparison"
-    if tier_name in ("T0",):
+    if tier_name == "T0":
         return "sanity ok"
     if tier_name == "T1":
         return "clear loss" if tgt["lo"] > 0 and tgt["mean"] > 0.5 else "no clear loss"
@@ -430,7 +484,17 @@ def decide(comp, arm, metric, decides, tier_name, flags=()):
         if tgt["mean"] >= 0:
             return "reject"
         return f"go on, but peak memory x{mem['ratio']:.2f} is over the margin" if mem_over else "go on"
-    # T3mac keep rule
+    # Holdout keep rule (T3mac, T3fir). Both problems must be on the holdout, whatever
+    # the kind of change.
+    problems = {k.rstrip("0123456789") for k in tgt["by_stratum"]}
+    if problems != {"cvrp", "vrptw"}:
+        return f"inconclusive: holdout covers only {sorted(problems)}; rule 5 needs both problems"
+    simpler = net_lines is not None and net_lines < 0
+    if simpler and tgt["hi"] <= MARGIN_PP and (not other or other["hi"] <= MARGIN_PP) and not mem_over:
+        # A simplification only has to lose nothing beyond the margin.
+        if flags:
+            return f"hold: simplification non-inferior, but the diff needs an audit ({len(flags)} flags)"
+        return f"keep: simplification ({net_lines} lines), non-inferior (pending independent re-run)"
     if not (tgt["hi"] < 0 and tgt["mean"] <= -MIN_EFFECT_PP):
         return "inconclusive" if tgt["mean"] < 0 else "reject"
     if other and other["hi"] > MARGIN_PP:
@@ -438,9 +502,6 @@ def decide(comp, arm, metric, decides, tier_name, flags=()):
     if mem_over:
         return f"reject: peak memory x{mem['ratio']:.2f}, over the allowed x{mem['allowed']:.2f} (declare a trade in the card)"
     st = tgt["by_stratum"]
-    problems = {k.rstrip("0123456789") for k in st}
-    if problems != {"cvrp", "vrptw"}:
-        return f"inconclusive: holdout covers only {sorted(problems)}; rule 5 needs both problems"
     for prob in problems:
         if not any(v < 0 for k, v in st.items() if k.startswith(prob)):
             return f"reject: no gain on {prob} (rule 5)"
@@ -448,6 +509,9 @@ def decide(comp, arm, metric, decides, tier_name, flags=()):
         return "reject: gain confined to a minority of strata"
     if flags:
         return f"hold: keep rule met, but the diff needs an audit ({len(flags)} flags)"
+    if net_lines is not None and tgt["mean"] > -SMALL_GAIN_PP and net_lines > SMALL_GAIN_MAX_LINES:
+        return (f"hold: small gain ({tgt['mean']:+.2f} pp) for +{net_lines} code lines; "
+                "simplify, or a human decides whether it is worth it")
     return "keep (pending independent re-run)"
 
 
@@ -479,11 +543,21 @@ def report(ledger, results, split, names):
                 print(f"    {met:3s} mean {x['mean']:+.3f} pp  95% CI [{x['lo']:+.3f}, {x['hi']:+.3f}]  "
                       f"W/T/L {x['wins']}/{x['ties']}/{x['losses']}  wilcoxon p {x['wilcoxon_p']:.3f}")
                 print("        by stratum: " + ", ".join(f"{k} {v:+.3f}" for k, v in x["by_stratum"].items()))
+        if c.get("first_incumbent"):
+            f = c["first_incumbent"]
+            print(f"    time to first incumbent, paired median change {f['median_change_s']:+.2f} s; by stratum: " +
+                  ", ".join(f"{k} {v['median_change_s']:+.2f} s ({_pct(v['median_change_rel'])})" for k, v in f["by_stratum"].items()))
+        if c.get("net_code_lines") is not None:
+            print(f"    net code lines {c['net_code_lines']:+d}")
         if c.get("memory"):
             print(f"    peak memory x{c['memory']['ratio']:.2f} (allowed x{c['memory']['allowed']:.2f})")
         print(f"    decision: {c['decision']}")
         if ledger["arms"][n].get("audit_flags"):
             print(f"    audit flags in the diff: {ledger['arms'][n]['audit_flags']}")
+    for k, c in s.get("cross", {}).items():
+        x = c.get("gap")
+        if x:
+            print(f"  {k} (candidates, informational): gap {x['mean']:+.3f} pp  95% CI [{x['lo']:+.3f}, {x['hi']:+.3f}]")
     if split == "dev":
         print("  per instance (gap pp, seeds averaged):")
         pi = per_item(results, names, "gap")
@@ -493,6 +567,10 @@ def report(ledger, results, split, names):
         if not r["ok"]:
             print(f"  FAIL {r['arm']} {r['item'][:8]} rep{r['rep']}: ended={r['ended']} viol={r['violations']} "
                   f"errors={r['errors'][:2]}" + (f"\n    log: {r['log_tail'][-400:]}" if split == "dev" else ""))
+
+
+def _pct(x):
+    return "n/a" if x is None else f"{100 * x:+.0f} %"
 
 
 def _f(x):
