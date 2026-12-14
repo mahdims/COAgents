@@ -166,3 +166,36 @@ for the jump model, copying the input solution.
    read as "no harm". Early warnings: training loss should not drop fast in the first
    ~50 steps (fast drop = different labels), and a zero-LR round trip must reproduce
    search results exactly.
+
+## 8. First Fir results (2026-12-14, commit 69262a6e)
+
+Corpus: VRPTW-100, 360 training seeds (10000000+) and 48 held-out seeds (20000000+), HGS 30 s.
+45 instances hit the 600 s per-instance limit (a 2-opt cycle in perturbation, fixed in 69262a6e
+for later runs), leaving 303 usable.
+
+Label check, 400 held-out samples on one H100 (released vs untrained model):
+
+| Labels | Released loss/block | Released move top-1 | Move-prior baseline | Untrained loss/block |
+|---|---|---|---|---|
+| cost | 419 | 0.27 | 0.42 | 194 |
+| directed arcs | 4,584 | 0.10 | 0.28 | 168 |
+| undirected arcs | 4,457 | 0.11 | 0.29 | 165 |
+
+Jump model (K=1): released successor top-1 0.417 vs copy-input 0.406 and untrained 0.061.
+The cost labels are the closest match, but the released move model is still below the move-prior
+baseline, so the original label recipe is not fully recovered.
+
+Fine-tunes from the released weights, 60 min on one H100, seed 1: the move model went from
+held-out move top-1 0.27 to 0.29 (2,968 steps); the jump model kept successor top-1 at 0.42
+(8,775 steps) while its held-out loss rose from 0.71 to 1.55, so it is overfitting the 303 instances.
+
+Paired search on the 200 MVMoE VRPTW-100 test instances, 200 iterations, one CPU core, seed fixed
+(gap to MVMoE BKS; margin 0.2 points, 95 % bootstrap CI):
+
+| Arm | Mean gap | Diff vs released | 95 % CI | Better / worse | Non-inferior |
+|---|---|---|---|---|---|
+| released | 6.05 % | | | | |
+| fine-tuned moves | 5.98 % | -0.07 pts | [-0.31, +0.15] | 105 / 92 | yes |
+| fine-tuned jump | 6.03 % | -0.03 pts | [-0.26, +0.20] | 97 / 100 | yes |
+
+So a short fine-tune does not degrade search; neither arm shows a significant gain.
