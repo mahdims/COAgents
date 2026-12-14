@@ -118,7 +118,8 @@ def ledger_attempts(root, idea, tier):
     with open(p) as f:
         for line in f:
             r = json.loads(line)
-            if r.get("idea") == idea and r.get("tier") == tier and r.get("arms", {}).get("cand"):
+            # Every run of the idea at the tier counts, whatever its arms are called.
+            if r.get("idea") == idea and r.get("tier") == tier:
                 n += 1
     return n
 
@@ -318,7 +319,12 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None):
                          "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
                          "losses": sum(d > 1e-9 for d in diffs),
                          "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
-        comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()))
+        if s["arms"][base]["failures"] or s["arms"][base]["violations"]:
+            # Pairs with a failed baseline run would be dropped, and the candidate judged
+            # on a subset it may have chosen; the comparison is void instead.
+            comp["decision"] = "void: the baseline arm has failures or violations"
+        else:
+            comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()))
         s["comparisons"][n] = comp
     return s
 

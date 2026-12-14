@@ -7,6 +7,10 @@ from _common import parse_args, read_instance, write_incumbent
 
 def main():
     a = parse_args(__doc__)
+    import random
+    import numpy as np
+    random.seed(a.seed)        # ALNSPlus also draws from the module-level generators
+    np.random.seed(a.seed)
     from ALNSPlus import ALNSPlus
     out = a.out
 
