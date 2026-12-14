@@ -46,7 +46,7 @@ MIN_EFFECT_PP = 0.15
 MARGIN_PP = 0.15
 MEMORY_MARGIN = 0.05   # non-inferiority on mean peak memory, unless a trade is declared
 RETRY_LIMIT = 3
-WARMUP_S = 20   # untimed warm-up run per arm in wall mode
+WARMUP_S = 90   # untimed warm-up run per arm in wall mode (a cold Fir start took 42 s)
 # Simplicity (Mahdi, 2026-12-14): performance first, but a small gain does not pay for
 # much added code, and a simplification that loses nothing is a keep.
 SMALL_GAIN_PP = 0.5        # gains below this are "small"
