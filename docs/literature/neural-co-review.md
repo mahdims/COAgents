@@ -521,6 +521,10 @@ from methods in this family:
   ones;
 - size and distribution shift.
 
+[sota-and-benchmarks.md](sota-and-benchmarks.md) sets COAgents' published numbers
+beside the strongest current methods for CVRP, VRPTW and JSSP, and lists the
+benchmarks the paper does not yet use.
+
 ## 7. Using the index
 
 - `docs/literature/papers.csv` is the source and has one row per paper:
