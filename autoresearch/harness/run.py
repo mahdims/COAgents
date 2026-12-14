@@ -1,0 +1,220 @@
+"""One solver run under the run contract, timed and checked from outside.
+
+The solver starts in a fresh directory that holds only the instance (renamed to
+instance.txt), with fresh HOME, cache and temp directories and one thread per library.
+The harness polls <workdir>/out/incumbent.json, stamps each new version with its own
+clock, checks it with the independent checker, and kills the process tree at the budget.
+
+Budget modes:
+  cpu   CPU time of the process tree (Mac, shared machine); wall clock kill at
+        WALL_FACTOR x budget as a backstop.
+  wall  wall clock from process start (Fir, scheduler-pinned cores).
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import typing
+
+import psutil
+
+from autoresearch.harness import checker
+
+POLL = 0.1
+WALL_FACTOR = 3.0
+THREAD_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+              "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS")
+
+
+def _tree(proc: psutil.Process) -> typing.List[psutil.Process]:
+    try:
+        return [proc] + proc.children(recursive=True)
+    except psutil.Error:
+        return [proc]
+
+
+def _escaped(t_start: float, home: str, tree_pids) -> typing.List[psutil.Process]:
+    """Processes started during the run, outside its tree, that carry its HOME: work that
+    left the process tree (double fork, setsid) and so escapes CPU accounting and the kill."""
+    found = []
+    for p in psutil.process_iter(["pid", "create_time"]):
+        try:
+            if p.info["create_time"] < t_start - 1 or p.pid in tree_pids:
+                continue
+            if p.environ().get("HOME") == home:
+                found.append(p)
+        except psutil.Error:
+            pass
+    return found
+
+
+def _usage(procs) -> typing.Tuple[float, float, int]:
+    cpu = rss = 0.0
+    threads = 0
+    for p in procs:
+        try:
+            t = p.cpu_times()
+            cpu += t.user + t.system + t.children_user + t.children_system
+            rss += p.memory_info().rss
+            threads += p.num_threads()
+        except psutil.Error:
+            pass
+    return cpu, rss, threads
+
+
+def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], instance_path: str,
+            seed: int, budget: float, mode: str = "cpu", scratch: typing.Optional[str] = None,
+            keep: bool = False, extra_env: typing.Optional[dict] = None) -> dict:
+    """cmd_fn(instance_file, out_dir, seed, budget) -> argv. Returns a result record."""
+    inst = checker.parse(instance_path)
+    work = tempfile.mkdtemp(prefix="arun_", dir=scratch)
+    out = os.path.join(work, "out")
+    home = os.path.join(work, "home")
+    for d in (out, home, os.path.join(home, "cache"), os.path.join(home, "tmp")):
+        os.makedirs(d)
+    inst_file = os.path.join(work, "instance.txt")
+    shutil.copyfile(instance_path, inst_file)
+
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "USER", "LOGNAME", "SHELL")}
+    env.update({k: "1" for k in THREAD_ENV})
+    env.update({"HOME": home, "XDG_CACHE_HOME": os.path.join(home, "cache"), "TMPDIR": os.path.join(home, "tmp"),
+                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": str(seed % 4294967295)})
+    if mode == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = ""
+    if extra_env:
+        env.update(extra_env)
+
+    argv = cmd_fn(inst_file, out, seed, budget)
+    log = open(os.path.join(work, "solver.log"), "wb")
+    t0 = time.monotonic()
+    t0_epoch = time.time()
+    escaped = {}
+    next_scan = 1.0
+    proc = subprocess.Popen(argv, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    ps = psutil.Process(proc.pid)
+
+    inc_path = os.path.join(out, "incumbent.json")
+    last_sig = None
+    writes = []            # (budget_clock, wall, cpu, routes)
+    peak_rss = 0.0
+    max_threads = max_procs = 0
+    cpu = wall = 0.0
+    killed_by = None
+
+    def poll_incumbent(clock, wall_t, cpu_t):
+        nonlocal last_sig
+        try:
+            st = os.stat(inc_path)
+        except FileNotFoundError:
+            return
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        if sig == last_sig:
+            return
+        last_sig = sig
+        try:
+            with open(inc_path) as f:
+                doc = json.load(f)
+            routes = doc["routes"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        writes.append((clock, wall_t, cpu_t, routes, doc.get("n")))
+
+    while True:
+        time.sleep(POLL)
+        wall = time.monotonic() - t0
+        procs = _tree(ps)
+        c, rss, th = _usage(procs)
+        cpu = max(cpu, c)
+        peak_rss = max(peak_rss, rss)
+        max_threads = max(max_threads, th)
+        max_procs = max(max_procs, len(procs))
+        clock = cpu if mode == "cpu" else wall
+        if wall >= next_scan:
+            next_scan = wall + 1.0
+            for p in _escaped(t0_epoch, home, {q.pid for q in procs}):
+                escaped[p.pid] = p
+        poll_incumbent(min(clock, budget), wall, cpu)
+        if proc.poll() is not None:
+            killed_by = "exited"
+            break
+        if clock >= budget:
+            killed_by = "budget"
+            break
+        if mode == "cpu" and wall >= WALL_FACTOR * budget:
+            killed_by = "wall_backstop"
+            break
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+    for p in _escaped(t0_epoch, home, set()):
+        escaped[p.pid] = p
+    for p in escaped.values():
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
+    log.close()
+    poll_incumbent(min(cpu if mode == "cpu" else wall, budget), wall, cpu)
+
+    curve = []
+    n_infeasible = 0
+    for (clock, w, c, routes, n) in writes:
+        v = checker.check(inst, _ints(routes))
+        if not v.feasible:
+            n_infeasible += 1
+        curve.append({"t": round(clock, 3), "cost": v.cost, "feasible": v.feasible, "n": n})
+    final = None
+    errors = []
+    if writes:
+        v = checker.check(inst, _ints(writes[-1][3]))
+        final = {"cost": v.cost, "feasible": v.feasible, "routes": v.n_routes}
+        errors = v.errors[:5]
+
+    trace = []   # the solver's own list of improvements; used only to check repeatability
+    try:
+        with open(os.path.join(out, "trace.jsonl")) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    trace.append(round(checker.check(inst, _ints(rec["routes"])).cost, 6))
+                except (ValueError, KeyError, TypeError):
+                    break
+    except OSError:
+        pass
+
+    violations = []
+    if killed_by == "wall_backstop":
+        violations.append("wall_backstop")
+    if mode == "wall" and cpu > wall * 1.05 + 1.0:
+        violations.append(f"cpu {cpu:.1f}s > wall {wall:.1f}s on one core")
+    if escaped:
+        violations.append(f"{len(escaped)} process(es) left the process tree")
+    if killed_by == "exited" and proc.returncode != 0:
+        violations.append(f"exit {proc.returncode}")
+
+    tail = ""
+    if final is None or not final["feasible"] or violations:
+        with open(os.path.join(work, "solver.log"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1500))
+            tail = f.read().decode("utf8", "replace")
+    if not keep:
+        shutil.rmtree(work, ignore_errors=True)
+    return {"final": final, "errors": errors, "curve": curve, "n_writes": len(writes), "trace": trace,
+            "n_infeasible_writes": n_infeasible, "cpu": round(cpu, 2), "wall": round(wall, 2),
+            "peak_rss_mb": round(peak_rss / 2 ** 20, 1), "max_threads": max_threads, "max_procs": max_procs,
+            "ended": killed_by, "returncode": proc.returncode, "violations": violations, "log_tail": tail,
+            "workdir": work if keep else None}
+
+
+def _ints(routes):
+    try:
+        return [[int(c) for c in r] for r in routes]
+    except (TypeError, ValueError):
+        return [[-1]]
