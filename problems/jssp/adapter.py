@@ -44,7 +44,8 @@ class JSSPAdapter(ProblemAdapter) :
 
     def initial_solution(self, solution : Schedule) -> None :
         solution.sequence[:] = giffler_thompson_mwkr(self.instance)
-        assert solution.evaluate() , "dispatching rule produced a cyclic schedule"
+        if not solution.evaluate() :
+            raise RuntimeError("dispatching rule produced a cyclic schedule")
 
     def warm_start(self, current : Schedule, seed : int, iterations : int) :
         # A short chain of moves from current, drawn with a generator seeded from seed
@@ -125,7 +126,8 @@ class JSSPAdapter(ProblemAdapter) :
 
     def decode(self, code, solution : Schedule, item_id : typing.Optional[ int ] = None) -> Schedule :
         solution.sequence[:] = np.asarray(code, dtype=np.int32).reshape(self.instance.m, self.instance.n)
-        assert solution.evaluate() , "stored code decodes to a cyclic schedule"
+        if not solution.evaluate() :
+            raise ValueError("stored code decodes to a cyclic schedule")
         return solution
 
 
