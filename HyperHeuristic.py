@@ -351,6 +351,7 @@ class HyperHeuristic(Algorithm):
             for move_id in range(self.adapter.n_moves) :
                 trial = self.adapter.new_solution(self.rand)
                 self.adapter.copy_into(trial, current)
+                self.adapter.set_rng(trial, self.rand) # copy_into also copies the source's generator, which is None for a beam landing
                 self.adapter.apply_move(move_id, trial)
                 trial_key = self.adapter.search_key(trial)
                 if trial_key < key :
