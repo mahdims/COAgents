@@ -3,7 +3,7 @@
 - Id: 0003
 - Date: 2026-12-13
 - Author role: ideator
-- Status: approved with revisions
+- Status: rejected at T2 (class C candidate)
 - Axis: quality (gap at a fixed CPU budget), mainly CVRP
 - Change class: B. It is a bug fix that changes what the moves return.
 - Layer: problem adapter (routing-specific; report its gain separately from core gains)
@@ -107,3 +107,15 @@ Design section 7.6, metric `gap`, minimum effect 0.15 pp. This is a routing-spec
   - By stratum: cvrp100 +0.788, cvrp50 +0.713, vrptw100 +0.381, vrptw50 -0.368.
 - PI: +0.021 pp.
 - The CVRP direction is opposite to the prediction.
+
+**T2** (run 20261214T033705Z-220ce6, 2 seeds):
+- Gap: -0.077 pp, 95 % CI [-0.299, +0.143], W/T/L 11/6/7.
+  - By stratum: cvrp100 +0.178, cvrp50 +0.085, vrptw100 -0.318, vrptw50 -0.252.
+- PI: -0.111 pp, CI [-0.335, +0.110].
+- Harness decision: go on.
+
+**Reading**: the prediction is refuted. The CVRP strata, where the defect lives, do not improve (+0.18 and +0.09 pp at T2, +0.79 and +0.71 at T1). The VRPTW movement is trajectory noise: the gate showed no infeasible moves on most VRPTW instances. The mechanism gate was met only weakly. The fix also makes the CVRP warm start worse by about 1 %, which suggests the weak load penalty was acting as a useful soft constraint.
+
+**Status**: rejected at T2 for this form. T3mac is not requested. Per the review, this becomes a class C candidate: the checkpoints were probably trained on trajectories with the defect. The defect is real and worth fixing in combination with retraining. Two variants are not tested here:
+- a penalty managed the way HGS does (soft, adjusted to a target feasible share);
+- the fix in the main loop only, leaving the warm start as it is.
