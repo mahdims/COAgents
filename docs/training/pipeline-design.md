@@ -200,9 +200,16 @@ Paired search on the 200 MVMoE VRPTW-100 test instances, 200 iterations, one CPU
 
 So a short fine-tune does not degrade search; neither arm shows a significant gain.
 
-Caveat on the jump results: the corpus above was built before a fix to `psg_jump.alns_chain`.
-ALNSLocal keeps a reference to the initial solution and copies each improvement into it, so the
-root of every chain was the final best solution rather than the start. The first transition of
-each chain therefore did not match what inference embeds. The jump label check, the jump
-fine-tune and its search arm above used those chains; they are being rerun on a regenerated corpus.
-The move labels do not use ALNS chains and are not affected.
+Caveat on the jump results above: that corpus was built before a fix to `psg_jump.alns_chain`
+(06f98029). ALNSLocal keeps a reference to the initial solution and copies each improvement into it,
+so the root of every chain was the final best solution rather than the start. The move labels do not
+use ALNS chains and are not affected.
+
+Rerun on a corpus regenerated with both fixes (v3: 360 training + 48 held-out seeds, none hit the
+600 s limit), same settings, seed 1:
+
+- Jump label check, released model: successor top-1 0.419 vs copy-input 0.403, untrained 0.065.
+- Jump fine-tune, 60 min, 9,025 steps: held-out successor top-1 0.421 -> 0.421, held-out loss
+  0.71 -> 1.45. The chain-root bug was not the main cause of the overfitting.
+- Paired search, same 200 instances: fine-tuned jump 5.96 % vs released 6.05 %,
+  diff -0.09 pts, 95 % CI [-0.34, +0.15], better / worse 101 / 93. Non-inferior.
