@@ -3,7 +3,7 @@
 - Id: 0001
 - Date: 2026-12-13
 - Author role: ideator
-- Status: proposed
+- Status: revise
 - Axis: quality (gap at a fixed CPU budget); time as a side effect
 - Change class: B (inference-time algorithmic; checkpoints unchanged)
 - Layer: core (main loop). Uses only `adapter.apply_move`, `adapter.cost`, `adapter.copy_into`, `adapter.embed` and `adapter.n_moves`
@@ -59,3 +59,11 @@ The attribute defaults to off in `HyperHeuristic`, and the candidate's `solve.py
 ## Keep rule (fixed before the run)
 
 Design section 7.6, metric `gap`, minimum effect 0.15 pp, margin 0.15 pp on `pi`.
+
+## Review (independent reviewer, 2026-12-13): REVISE, do not implement now
+
+- A full descent leaves the network nothing to do. The PyVRP moves are deterministic, so at the end point they are no-ops, and failed tries are not stored. That drifts toward "replace the method with something else" (design 7.7). A revision should bound the descent, for example to a fixed small number of steps, so the network still drives the basin.
+- Compare costs on the search key `u[0, 0]` of the embedded solution, not on `adapter.cost`, to keep to the `problems/base.py` contract.
+- Cap the chain length, because the active basin is limited to `MAX_SOLUTIONS = 96`.
+- Add an ablation arm: descent then an immediate jump, with no move network. The idea only counts if the full method beats it.
+- Re-measure the landing and descent numbers after card 0003, because 40 % of the sweeps above ended infeasible because of that defect.
