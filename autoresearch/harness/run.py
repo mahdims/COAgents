@@ -48,10 +48,70 @@ def _children_map() -> dict:
         return _PS_TABLE["children"]
 
 
+LINUX = os.path.isdir("/proc/self/task")
+ProcErrors = (psutil.Error, OSError, ValueError, IndexError)
+
+
+class _Times(typing.NamedTuple):
+    user: float
+    system: float
+    children_user: float
+    children_system: float
+
+
+class _Mem(typing.NamedTuple):
+    rss: int
+
+
+class LinuxProc:
+    """The few psutil.Process methods the harness uses, read from /proc. psutil 7.2.2 (the
+    only build on Fir) aborts the interpreter when its Process objects are created and
+    freed from many threads, even during garbage collection, so on Linux none are made."""
+    TICK = os.sysconf("SC_CLK_TCK") if LINUX else 100
+    PAGE = os.sysconf("SC_PAGE_SIZE") if LINUX else 4096
+    BOOT = None
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        self._stat()   # raises if the process is gone
+
+    def _stat(self):
+        with open(f"/proc/{self.pid}/stat", "rb") as f:
+            raw = f.read()
+        return raw[raw.rfind(b")") + 2:].split()
+
+    def cpu_times(self):
+        r = self._stat()
+        return _Times(*(int(x) / self.TICK for x in r[11:15]))
+
+    def memory_info(self):
+        return _Mem(int(self._stat()[21]) * self.PAGE)
+
+    def num_threads(self):
+        return int(self._stat()[17])
+
+    def create_time(self):
+        if LinuxProc.BOOT is None:
+            with open("/proc/stat") as f:
+                LinuxProc.BOOT = next(int(l.split()[1]) for l in f if l.startswith("btime"))
+        return LinuxProc.BOOT + int(self._stat()[19]) / self.TICK
+
+    def environ(self):
+        with open(f"/proc/{self.pid}/environ", "rb") as f:
+            raw = f.read()
+        return dict(kv.decode("utf8", "replace").partition("=")[::2] for kv in raw.split(b"\0") if kv)
+
+    def kill(self):
+        os.kill(self.pid, signal.SIGKILL)
+
+
+Proc = LinuxProc if LINUX else psutil.Process
+
+
 def _pid_ppid():
     """(pid, ppid) for every process. On Linux read from /proc directly: psutil 7.2.2's
     process_iter aborted the interpreter ("deallocating None") on Fir compute nodes."""
-    if os.path.isdir("/proc/self/task"):
+    if LINUX:
         out = []
         for name in os.listdir("/proc"):
             if not name.isdigit():
@@ -68,20 +128,20 @@ def _pid_ppid():
     return [(p.pid, p.info["ppid"]) for p in psutil.process_iter(["ppid"])]
 
 
-def _tree(proc: psutil.Process) -> typing.List[psutil.Process]:
+def _tree(proc) -> list:
     kids = _children_map()
     out, todo = [proc], list(kids.get(proc.pid, []))
     while todo:
         pid = todo.pop()
         try:
-            out.append(psutil.Process(pid))
-        except psutil.Error:
+            out.append(Proc(pid))
+        except ProcErrors:
             continue
         todo.extend(kids.get(pid, []))
     return out
 
 
-def _escaped(t_start: float, home: str, root: typing.Optional[int]) -> typing.List[psutil.Process]:
+def _escaped(t_start: float, home: str, root: typing.Optional[int]) -> list:
     """Processes started during the run, outside its tree, that carry its HOME: work that
     left the process tree (double fork, setsid) and so escapes CPU accounting and the kill.
     The tree is taken from the same fresh snapshot as the scan, so a child started just
@@ -108,12 +168,12 @@ def _escaped(t_start: float, home: str, root: typing.Optional[int]) -> typing.Li
         except OSError:
             pass   # no /proc (Mac): check below
         try:
-            p = psutil.Process(pid)
+            p = Proc(pid)
             if p.create_time() < t_start - 1:
                 continue
             if p.environ().get("HOME") == home:
                 found.append(p)
-        except psutil.Error:
+        except ProcErrors:
             pass
     return found
 
@@ -127,7 +187,7 @@ def _usage(procs) -> typing.Tuple[float, float, int]:
             cpu += t.user + t.system + t.children_user + t.children_system
             rss += p.memory_info().rss
             threads += p.num_threads()
-        except psutil.Error:
+        except ProcErrors:
             pass
     return cpu, rss, threads
 
@@ -161,7 +221,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
     escaped = {}
     next_scan = 1.0
     proc = subprocess.Popen(argv, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    ps = psutil.Process(proc.pid)
+    ps = Proc(proc.pid)
 
     inc_path = os.path.join(out, "incumbent.json")
     last_sig = None
@@ -224,7 +284,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
     for p in escaped.values():
         try:
             p.kill()
-        except psutil.Error:
+        except ProcErrors:
             pass
     log.close()
     poll_incumbent(min(cpu if mode == "cpu" else wall, budget), wall, cpu)
