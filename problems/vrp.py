@@ -17,6 +17,9 @@ from VRPSolution import Solution
 
 from problems.base import ProblemAdapter, ProblemModule
 
+# Instances with more node pairs than this score Hellinger jumps with edge lists (about 2,000 nodes)
+HELLINGER_DENSE_PAIRS = 2**22
+
 
 class VRPAdapter(ProblemAdapter) :
     WARM_START_RETRIES = 3
@@ -158,62 +161,67 @@ class VRPHeatmapModule(ProblemModule) :
             del heatmaps
         else                        : # Hellinger selector
             # Strategy 2. Jump *into* the most diverse proposal
-            # Stage 2.1. Create matrices for all discovered minimims
-            reference_solutions = np.zeros(shape=(len(history), history.NUMBER_NODES, history.NUMBER_NODES), dtype=np.bool)
-            for i in range(len(history)) :
-                t = history[i].t[np.argmin(history.get_cost(i)), :]
-                # Mask where at least one element in the pair is not the depot
-                depot = t[0]
-                pairs_first = t[:-1] ; pairs_second = t[1:]
-                mask = (pairs_first != depot) | (pairs_second != depot)
-                reference_solutions[i, pairs_first[mask], pairs_second[mask]] = True
-            reference_solutions = reference_solutions.reshape(len(history), -1)
-            # Stage 2.2. Compute generalized cosine distances within the explored set (to debias contributions of similar solutions)
-            # Note. We need to use a symmetric metric that account for normalization otherwise it is problematic to compute dissimilarities
-            reference_solutions = reference_solutions.astype(np.uint8) # uint8 is for performance
-            ref_norm = np.sqrt(np.sum(reference_solutions, axis=1, dtype=np.float32))
-            ref_norm = np.clip(ref_norm[:, None] * ref_norm[None, :], 1e-8, None)
-            # Shared edges are counted in float: a uint8 product wraps above 255 edges
-            ref_float = reference_solutions.astype(np.float32)
-            cos_similarity = (ref_float @ ref_float.T) / ref_norm
-            del ref_float
-            w_k  = 1. / (1.e-8 + cos_similarity.sum(axis=1))
-            # Stage 2.3. Compute generalized weighted Hellinger distances
-            # For each entry (i,j) in the adjacency matrices:
-            #   - If A_ij == 1, compute the term 1 − sqrt(B_ij)
-            #   - If A_ij == 0, compute the term 1 − sqrt(1 - B_ij)
-            # Sum all these terms over all entries (i,j).
-            # The generalized Hellinger distance will be the square root of the resulting sum.
-            if self.hellingerReference == 'binary' :
-                complement = (1 - reference_solutions).astype(np.uint8)
+            # Large instances use edge lists for the references (dense N x N arrays per basin
+            # would take tens of GB at 10,000 nodes); smaller ones keep the dense form.
+            if history.NUMBER_NODES * history.NUMBER_NODES > HELLINGER_DENSE_PAIRS :
+                (prediction, best_distance) = self.hellinger_sparse(history, data, n_solutions, heatmaps)
             else :
-                complement = ~reference_solutions
-            if self.hellingerCandidates == 'basin_best' :
-                offsets = np.concatenate(([0], np.cumsum(data.n[:-1])))
-                candidates = [int(offsets[i] + np.argmin(history.get_cost(i))) for i in range(len(history))]
-            else :
-                candidates = list(range(n_solutions))
-            # The heat-maps are scored a few solutions at a time and only the most distant one is kept.
-            # The distance formula is the one used for the full set, applied per chunk.
-            # Each reference is applied in turn, so the temporaries are [chunk, N*N] rather than
-            # [chunk, references, N*N]; every sum runs over the same values in the same order.
-            chunk = heatmap_chunk_size(history.NUMBER_NODES, len(history))
-            best_distance = None ; prediction = None
-            for start in range(0, len(candidates), chunk) :
-                predictions = heatmaps(candidates[start : start + chunk])
-                miss_one  = 1. - np.sqrt(     predictions)
-                miss_zero = 1. - np.sqrt(1. - predictions)
-                term_ones  = np.empty((len(predictions), len(reference_solutions)), dtype=np.result_type(miss_one, reference_solutions))
-                term_zeros = np.empty_like(term_ones)
-                for r in range(len(reference_solutions)) :
-                    term_ones[:, r]  = (miss_one  * reference_solutions[r]).sum(axis=-1)
-                    term_zeros[:, r] = (miss_zero * complement[r]).sum(axis=-1)
-                hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
-                # Stage 2.4. Form the most diverse solution (first maximum, as np.argmax over all solutions)
-                k = np.argmax(hellinger_distance)
-                if best_distance is None or hellinger_distance[k] > best_distance :
-                    best_distance = hellinger_distance[k]
-                    prediction = predictions[k].reshape(history.NUMBER_NODES, history.NUMBER_NODES).copy()
+                # Stage 2.1. Create matrices for all discovered minimims
+                reference_solutions = np.zeros(shape=(len(history), history.NUMBER_NODES, history.NUMBER_NODES), dtype=np.bool)
+                for i in range(len(history)) :
+                    t = history[i].t[np.argmin(history.get_cost(i)), :]
+                    # Mask where at least one element in the pair is not the depot
+                    depot = t[0]
+                    pairs_first = t[:-1] ; pairs_second = t[1:]
+                    mask = (pairs_first != depot) | (pairs_second != depot)
+                    reference_solutions[i, pairs_first[mask], pairs_second[mask]] = True
+                reference_solutions = reference_solutions.reshape(len(history), -1)
+                # Stage 2.2. Compute generalized cosine distances within the explored set (to debias contributions of similar solutions)
+                # Note. We need to use a symmetric metric that account for normalization otherwise it is problematic to compute dissimilarities
+                reference_solutions = reference_solutions.astype(np.uint8) # uint8 is for performance
+                ref_norm = np.sqrt(np.sum(reference_solutions, axis=1, dtype=np.float32))
+                ref_norm = np.clip(ref_norm[:, None] * ref_norm[None, :], 1e-8, None)
+                # Shared edges are counted in float: a uint8 product wraps above 255 edges
+                ref_float = reference_solutions.astype(np.float32)
+                cos_similarity = (ref_float @ ref_float.T) / ref_norm
+                del ref_float
+                w_k  = 1. / (1.e-8 + cos_similarity.sum(axis=1))
+                # Stage 2.3. Compute generalized weighted Hellinger distances
+                # For each entry (i,j) in the adjacency matrices:
+                #   - If A_ij == 1, compute the term 1 − sqrt(B_ij)
+                #   - If A_ij == 0, compute the term 1 − sqrt(1 - B_ij)
+                # Sum all these terms over all entries (i,j).
+                # The generalized Hellinger distance will be the square root of the resulting sum.
+                if self.hellingerReference == 'binary' :
+                    complement = (1 - reference_solutions).astype(np.uint8)
+                else :
+                    complement = ~reference_solutions
+                if self.hellingerCandidates == 'basin_best' :
+                    offsets = np.concatenate(([0], np.cumsum(data.n[:-1])))
+                    candidates = [int(offsets[i] + np.argmin(history.get_cost(i))) for i in range(len(history))]
+                else :
+                    candidates = list(range(n_solutions))
+                # The heat-maps are scored a few solutions at a time and only the most distant one is kept.
+                # The distance formula is the one used for the full set, applied per chunk.
+                # Each reference is applied in turn, so the temporaries are [chunk, N*N] rather than
+                # [chunk, references, N*N]; every sum runs over the same values in the same order.
+                chunk = heatmap_chunk_size(history.NUMBER_NODES, len(history))
+                best_distance = None ; prediction = None
+                for start in range(0, len(candidates), chunk) :
+                    predictions = heatmaps(candidates[start : start + chunk])
+                    miss_one  = 1. - np.sqrt(     predictions)
+                    miss_zero = 1. - np.sqrt(1. - predictions)
+                    term_ones  = np.empty((len(predictions), len(reference_solutions)), dtype=np.result_type(miss_one, reference_solutions))
+                    term_zeros = np.empty_like(term_ones)
+                    for r in range(len(reference_solutions)) :
+                        term_ones[:, r]  = (miss_one  * reference_solutions[r]).sum(axis=-1)
+                        term_zeros[:, r] = (miss_zero * complement[r]).sum(axis=-1)
+                    hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
+                    # Stage 2.4. Form the most diverse solution (first maximum, as np.argmax over all solutions)
+                    k = np.argmax(hellinger_distance)
+                    if best_distance is None or hellinger_distance[k] > best_distance :
+                        best_distance = hellinger_distance[k]
+                        prediction = predictions[k].reshape(history.NUMBER_NODES, history.NUMBER_NODES).copy()
             del heatmaps
 
         sol = Solution(self.instance)
@@ -222,6 +230,49 @@ class VRPHeatmapModule(ProblemModule) :
         sol.updateSolution()
         return sol
     
+    # Hellinger selector with each reference solution stored as its list of edges.
+    # The weights w_k are the same numbers as in the dense form (edge counts are exact in
+    # float32 up to 2**24 edges). The distances add the same terms in another order, so they
+    # may differ from the dense form in the last bits.
+    def hellinger_sparse(self, history, data, n_solutions, heatmaps) :
+        N = history.NUMBER_NODES
+        references = []
+        for i in range(len(history)) :
+            t = history[i].t[np.argmin(history.get_cost(i)), :]
+            depot = t[0]
+            pairs_first = t[:-1] ; pairs_second = t[1:]
+            mask = (pairs_first != depot) | (pairs_second != depot)
+            references.append(np.unique(pairs_first[mask].astype(np.int64) * N + pairs_second[mask]))
+        counts = np.array([len(r) for r in references], dtype=np.float32)
+        overlap = np.array([[len(np.intersect1d(a, b, assume_unique=True)) for b in references] for a in references], dtype=np.float32)
+        ref_norm = np.sqrt(counts)
+        ref_norm = np.clip(ref_norm[:, None] * ref_norm[None, :], 1e-8, None)
+        w_k = 1. / (1.e-8 + (overlap / ref_norm).sum(axis=1))
+        # The complement of a reference is 1 off its edges and 0 on them; the released ('stock')
+        # form inverts uint8 values and gives 255 and 254 instead.
+        (off_edge, on_edge) = (255., 254.) if self.hellingerReference != 'binary' else (1., 0.)
+        if self.hellingerCandidates == 'basin_best' :
+            offsets = np.concatenate(([0], np.cumsum(data.n[:-1])))
+            candidates = [int(offsets[i] + np.argmin(history.get_cost(i))) for i in range(len(history))]
+        else :
+            candidates = list(range(n_solutions))
+        chunk = heatmap_chunk_size(N, 1)
+        best_distance = None ; prediction = None
+        for start in range(0, len(candidates), chunk) :
+            predictions = heatmaps(candidates[start : start + chunk])
+            miss_one  = 1. - np.sqrt(     predictions)
+            miss_zero = 1. - np.sqrt(1. - predictions)
+            all_zero = miss_zero.sum(axis=-1)
+            term_ones  = np.stack([miss_one[:, r].sum(axis=-1) for r in references], axis=1)
+            term_zeros = np.stack([off_edge * all_zero - (off_edge - on_edge) * miss_zero[:, r].sum(axis=-1) for r in references], axis=1)
+            del miss_one, miss_zero
+            hellinger_distance = np.dot(np.sqrt(term_ones + term_zeros), w_k)
+            k = np.argmax(hellinger_distance)
+            if best_distance is None or hellinger_distance[k] > best_distance :
+                best_distance = hellinger_distance[k]
+                prediction = predictions[k].reshape(N, N).copy()
+        return (prediction, best_distance)
+
     def predictdistroy(self, history, rng, type : str = 'simple') -> Solution :
         assert type.lower() == 'simple' or type.lower() == 'hellinger' , "Unknown type of jump filtration: should be either simple or hellinger"
         rate = 0.3
