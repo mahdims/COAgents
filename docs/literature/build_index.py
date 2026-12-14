@@ -54,8 +54,9 @@ def main():
     out.append(
         "Index of the papers collected for the literature reviews in this folder: "
         "[neural-co-review.md](neural-co-review.md) (learned solvers for combinatorial "
-        "optimization) and [large-n-memory-review.md](large-n-memory-review.md) "
-        "(scaling and attention memory). This file is generated from "
+        "optimization), [large-n-memory-review.md](large-n-memory-review.md) "
+        "(scaling and attention memory) and [sota-and-benchmarks.md](sota-and-benchmarks.md) "
+        "(strongest methods and missing benchmarks for CVRP, VRPTW and JSSP). This file is generated from "
         "[papers.csv](papers.csv) by [build_index.py](build_index.py); edit the CSV, "
         "not this file."
     )

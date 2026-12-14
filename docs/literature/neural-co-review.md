@@ -29,7 +29,8 @@ operator selection, learned LNS and hyper-heuristics. Dropped: off-topic entries
 duplicates, and application papers in non-CO venues. The index holds 270 papers: 56
 constructive, 36 MILP, 28 learning-to-search, 26 multi-task and generalization, 21
 sampling and unsupervised, 20 heatmap, 16 LLM program search, 17 evaluations and
-benchmarks, and smaller groups.
+benchmarks, and smaller groups. (These counts are as of this review; 16 papers were added later for
+[sota-and-benchmarks.md](sota-and-benchmarks.md).)
 
 **Verification.**
 
@@ -520,6 +521,10 @@ from methods in this family:
 - results on CVRPLib or Solomon/Gehring-Homberger instances, not only uniform random
   ones;
 - size and distribution shift.
+
+[sota-and-benchmarks.md](sota-and-benchmarks.md) sets COAgents' published numbers
+beside the strongest current methods for CVRP, VRPTW and JSSP, and lists the
+benchmarks the paper does not yet use.
 
 ## 7. Using the index
 
