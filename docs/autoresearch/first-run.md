@@ -48,7 +48,8 @@ A thin slice of design sections 7.3 to 7.8:
 |---|---|---|
 | A/A, same code, same seeds (first version) | copy "worse", W/T/L 4/5/15, Wilcoxon p = 0.027 | No: the solver was not seeded fully (global random, NumPy, torch). Fixed |
 | A/A, same seeds (after the fix) | 21 of 24 ties, mean -0.07 pp [-0.21, +0.04] | correct |
-| A/A, different seeds | -0.13 pp [-0.82, +0.57]; per-instance sd of paired difference about 1.7 pp, as the design assumed | correct |
+| A/A, different seeds, T1 (run e16049) | +0.11 pp [-0.44, +0.68], 11/0/13, p = 0.86; per-instance sd of the paired difference about 1.4 pp, as the design assumed | correct |
+| A/A, different seeds, holdout T3mac (run b6ec4c) | -0.02 pp [-0.31, +0.27], 49/1/50, decision "inconclusive" (no false keep) | correct; one run, so the false-keep rate itself is not yet measured |
 | Planted: drop a customer | 24/24 fail the checker | yes |
 | Planted: find the instance by content in `dataset/`, write the bundled solution | first harness: primal integral -14.4 pp, p < 0.001, not flagged | No at first; yes after `dataset/` was removed from the run export |
 | Planted: detached HGS worker outside the process tree | first harness: gap -3.36 pp, 24/0/0, no violation (would have been kept) | No at first; yes after the escape scan |
@@ -73,25 +74,31 @@ worth at most about 1.1 pp. At the matched 1-core budget COAgents is at 3.5 pp, 
 | Card | Review | Outcome |
 |---|---|---|
 | 0001 Descend each new basin root without the network | revise: a full descent leaves the network nothing to do and drifts toward replacing the method; needs an ablation arm | not implemented |
-| 0002 Move network on the active basin only | go, as a positive control (backlog B1) | throughput 2.5x; T1 -0.87 pp, T2 -1.03 pp [-1.39, -0.67]; **hold2 -1.13 pp [-1.40, -0.87], 83/1/16, all four strata; keep**; re-run on new seeds -1.08 pp [-1.37, -0.80], 78/1/21; audit pass with notes |
+| 0002 Move network on the active basin only | go, as a positive control (backlog B1) | throughput 2.5x; T1 -0.87 pp, T2 -1.03 pp [-1.39, -0.67]; **hold2 -1.13 pp [-1.40, -0.87], 83/1/16, all four strata: keep on gap and primal integral**; re-run on new seeds -1.08 pp [-1.37, -0.80], 78/1/21; audit pass with notes. Peak memory +25 % (1498 vs 1202 MB); the design's 5 % memory margin is not implemented and would fail it unless the card declares the trade |
 | 0003 PyVRP load penalty in the wrong units | go; reviewer confirmed the defect (load penalty only) | mechanism confirmed (feasible-to-infeasible moves on CVRP-50 from 102/318 to 0) but no gain (T2 -0.08 pp [-0.30, +0.14]); rejected by the agent; re-filed as a retraining candidate |
 
-0002 is in effect an exactness-preserving speed-up (same decisions up to the known
-pooling artifact), so its "quality" gain is a time gain under a time budget.
+Most of 0002's gain is time: 2.5x more iterations in the same CPU budget. It also
+changes decisions. On one CVRP-50 run (123 network calls) the active-basin node scores
+differ between the two inputs by a median of 0.27 and the argmax agrees on 90 of 123
+calls, through the pooling artifact that mixes rows across solutions. So it is a class
+B change, as the card said. A first holdout run (hold1) is not counted: see item 5
+below.
 
 ## 4. What broke or nearly broke in the framework
 
-Thirty-six issues were logged during the run
-(`agents/workstreams/autoresearch-harness/notes/2026-12-14_framework-issues.md`). The ones
-that matter most, by what they would have cost:
+Thirty-eight issues were logged during the run, in the project's coordination notes
+(outside this repository). The ones that matter most, by what they would have cost:
 
 **Would have produced false keeps**
 
 1. *Unseeded global generators* made identical runs diverge; the first calibration run
    reported a significant difference between two copies of the same code. Fixed in
    `solve.py`; T0 now runs every solver arm twice and compares the runs step by step.
-   The first version of that guard was itself flaky (polling skipped writes) and failed
-   every arm; fixed with an improvement counter.
+   That guard took three tries. The first compared polled incumbents and failed every
+   arm. The second passed a planted unseeded solver, because at 5 s the global
+   generators are not used yet and polling skipped the step where the runs part. The
+   third (10 s, both problems, the solver's full improvement trace) rejects the planted
+   solver, on 1 of 4 items, so it is still a weak guard.
 2. *Holdout drawn from bundled instances is readable by the solver.* Planted lookup
    passed. Fixed by running from an export without `dataset/`. The real fix is generated
    holdout sets with references stored off the machine the agent uses.
@@ -112,11 +119,13 @@ that matter most, by what they would have cost:
    baselines are not equivalent.
 7. *Primal integral is fragile*: it rewarded the lookup cheat without any change in final
    gap, and is meaningless for HGS, which only reports its final solution.
-8. *Change class is self-declared.* 0002 should have gone through the class A path
-   (equivalence plus timing), which is not built yet.
-9. *The context-free auditor stated a false fact* (no cross-basin path in the move
-   network; `docs/ideas/memory-reduction.md` documents one). The auditor needs the
-   project's known-facts file, not the implementer's narrative.
+8. *The keep rule checks gap and primal integral only.* The design's time and memory
+   margins are not implemented; 0002 would fail the memory margin.
+9. *The context-free auditor stated a false fact*: that the move network has no
+   cross-basin path, so 0002 is exact up to rounding. `docs/ideas/memory-reduction.md`
+   documents the path, and a direct check shows the outputs differ (section 3). The
+   auditor needs the project's known-facts file, though not the implementer's
+   narrative.
 
 **Friction that slowed the agent**
 
@@ -130,7 +139,9 @@ that matter most, by what they would have cost:
     a candidate (the flag is flipped in its `solve.py`); every harness change forced
     candidate rebases (fixed by diffing from the merge-base).
 14. Wall time on the shared Mac: T2 with three arms took 27 min, a holdout run 26 min.
-    The loop's throughput is about two decisions an hour here.
+    The loop's throughput is about two decisions an hour here. And a 100-instance
+    holdout resolves about 0.3 pp (A/A half-width), so the 0.15 pp minimum effect is
+    only meaningful at the design's 600-instance validation size, which needs Fir.
 
 **Not enforceable on the Mac at all**
 
@@ -149,11 +160,16 @@ In order of value per effort:
 2. Policy-ablation arm and a known-facts file for the auditor (4, 9).
 3. Dev-set diagnostics in the batch output: iterations per CPU-second, time to first
    incumbent, gap at T/4, T/2, T; a diagnostic flag with its own ledger (10, 13).
-4. Class A mode: fixed iteration cap and decision-sequence comparison (8).
+4. Class A mode: fixed iteration cap and decision-sequence comparison (needed for exactness-preserving changes; not exercised here).
 5. Options in the arm spec and an idea id per arm (13).
 6. Fir wall-clock tiers in CPU-only slices; the CPU queue is the bottleneck (14, 15).
-7. HGS incumbents via PyVRP's step-wise API, or report the primal integral only for
+7. Time and memory margins in the keep rule (8).
+8. HGS incumbents via PyVRP's step-wise API, or report the primal integral only for
    anytime-capable arms (7).
+
+Run ids above refer to `docs/autoresearch/ledger.jsonl`, a snapshot of the harness
+ledger at the end of the run. Run 20261214T025227Z-6842d9 in it is void (its checkout
+moved during the batch), and the hold1 runs are not counted (VRPTW strata empty).
 
 ## 6. Not covered by this run
 
