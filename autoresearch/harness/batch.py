@@ -45,7 +45,9 @@ AUDIT_PATTERNS = [r"from\s+pyvrp\s+import\s+.*\bsolve\b", r"pyvrp\.solve", r"Gen
 
 # Mac tiers, CPU-time budgets in seconds per instance, by N.
 TIERS = {
-    "T0": {"budget": {50: 5, 100: 10}, "seeds": 1, "max_items": 2, "decides": False},
+    # T0 runs long enough to reach the first jumps: at 5 s an unseeded solver still
+    # looked repeatable, because the global generators are first used there.
+    "T0": {"budget": {50: 10, 100: 20}, "seeds": 1, "max_items": 4, "decides": False},
     "T1": {"budget": {50: 10, 100: 20}, "seeds": 1, "max_items": None, "decides": False},
     "T2": {"budget": {50: 30, 100: 60}, "seeds": 2, "max_items": None, "decides": False},
     "T3mac": {"budget": {50: 30, 100: 60}, "seeds": 1, "max_items": None, "decides": True},
@@ -141,7 +143,8 @@ def main():
     split = m["split"]
     items = m["items"][: tier["max_items"]] if tier["max_items"] else m["items"]
     if a.tier == "T0":
-        items = [it for it in m["items"] if it["n"] == 50][:2] or items
+        items = ([it for it in m["items"] if it["n"] == 50 and it["problem"] == "cvrp"][:2] +
+                 [it for it in m["items"] if it["n"] == 50 and it["problem"] == "vrptw"][:2]) or items
     if split == "holdout" and a.tier not in ("T3mac",):
         raise SystemExit("holdout sets are only run at T3mac")
     if split == "dev" and a.tier == "T3mac":
