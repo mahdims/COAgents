@@ -18,7 +18,9 @@ import argparse, json, os, sys, time, collections, cProfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 os.chdir(ROOT)
 sys.path.insert(0, ROOT)
-sys.path.append(os.path.join(ROOT, "heuristics"))
+sys.path.append(os.path.join(ROOT, "core"))
+sys.path.append(os.path.join(ROOT, "problems", "vrp"))
+sys.path.append(os.path.join(ROOT, "problems", "vrp", "heuristics"))
 sys.path.append(os.path.join(ROOT, "model"))
 
 import numpy as np

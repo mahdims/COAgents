@@ -7,7 +7,7 @@ every iteration (kind, K = solutions in history, best cost), and per-phase CPU t
 import os, sys, time, json
 T0 = time.process_time()
 REPO, INST, PT, SEED, BUDGET, OUT = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), float(sys.argv[5]), sys.argv[6]
-sys.path[:0] = [REPO, os.path.join(REPO, "heuristics"), os.path.join(REPO, "model")]
+sys.path[:0] = [REPO, os.path.join(REPO, "core"), os.path.join(REPO, "problems", "vrp"), os.path.join(REPO, "problems", "vrp", "heuristics"), os.path.join(REPO, "model")]
 import random
 import numpy as np
 import torch as th

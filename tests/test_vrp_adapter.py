@@ -10,7 +10,7 @@ import random
 import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path[:0] = [REPO, os.path.join(REPO, "heuristics"), os.path.join(REPO, "model")]
+sys.path[:0] = [REPO, os.path.join(REPO, "core"), os.path.join(REPO, "problems", "vrp"), os.path.join(REPO, "problems", "vrp", "heuristics"), os.path.join(REPO, "model")]
 
 import numpy as np
 

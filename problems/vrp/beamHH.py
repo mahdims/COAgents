@@ -26,7 +26,7 @@ def cost_routes(routes : np.ndarray, times_matrix : np.ndarray) -> float :
 
 BASE_DIR = os.path.dirname(os.path.realpath(__file__))
 # Add the directory to sys.path
-sys.path.append(os.path.join(BASE_DIR, '../heuristics'))
+sys.path.append(os.path.join(BASE_DIR, 'heuristics'))
 from InstanceReader import InstanceReader
 #from ParameterReader import ParameterReader
 from VRPSolution import Solution
@@ -208,7 +208,7 @@ class constrainedBeamHH(object) :
 # The unitttest
 def main() -> bool :
     # Read instance
-    DATADIR = '../dataset/cvrptw_test10K/'
+    DATADIR = '../../dataset/cvrptw_test10K/'
     fileName = 'instance_0'
     instance = InstanceReader(os.path.join(os.path.join(BASE_DIR, DATADIR), f"{fileName}.txt"))
     instance.setDistanceType(True)

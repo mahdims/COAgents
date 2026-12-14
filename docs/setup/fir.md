@@ -127,8 +127,8 @@ Avoid:
 
 ## Known quirk
 
-`RunHH.py` adds `../heuristics` and `../model`, relative to the repo's *parent*,
-to `sys.path`. Imports still resolve correctly because `HyperHeuristic.py` adds
-the repo's own `heuristics/` and `model/` first. On Fir, `~/heuristics` exists
+`RunHH.py` adds `../model`, relative to the repo's *parent*,
+to `sys.path`. Imports still resolve correctly because `core/HyperHeuristic.py` adds
+the repo's own `problems/vrp/heuristics/` and `model/` first. On Fir, `~/heuristics` exists
 but has no `.py` files. If that ever changes, those files could shadow the
 repo's modules.

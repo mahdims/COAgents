@@ -14,7 +14,9 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(os.path.join(HERE, "heuristics"))
+sys.path.append(os.path.join(HERE, "core"))
+sys.path.append(os.path.join(HERE, "problems", "vrp"))
+sys.path.append(os.path.join(HERE, "problems", "vrp", "heuristics"))
 sys.path.append(os.path.join(HERE, "model"))
 sys.path.append(HERE)
 

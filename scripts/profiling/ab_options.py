@@ -45,7 +45,7 @@ def parse_arm(text) :
 
 def solve(job) :
     (arm, attrs, instance, a) = job
-    sys.path[:0] = [REPO, path.join(REPO, "heuristics"), path.join(REPO, "model")]
+    sys.path[:0] = [REPO, path.join(REPO, "core"), path.join(REPO, "problems", "vrp"), path.join(REPO, "problems", "vrp", "heuristics"), path.join(REPO, "model")]
     os.environ["COAGENTS_DEVICE"] = "cpu"
     import random
     import numpy as np

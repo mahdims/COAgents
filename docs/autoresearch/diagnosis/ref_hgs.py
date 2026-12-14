@@ -1,7 +1,7 @@
 """Self-made reference: PyVRP HGS for a fixed CPU time; cost evaluated by COAgents' Solution."""
 import os, sys, time, json
 REPO, INST, LIM, OUT = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
-sys.path[:0] = [REPO, os.path.join(REPO, "heuristics"), os.path.join(REPO, "model")]
+sys.path[:0] = [REPO, os.path.join(REPO, "core"), os.path.join(REPO, "problems", "vrp"), os.path.join(REPO, "problems", "vrp", "heuristics"), os.path.join(REPO, "model")]
 from InstanceReader import InstanceReader
 from VRPSolution import Solution
 from pyvrp import solve

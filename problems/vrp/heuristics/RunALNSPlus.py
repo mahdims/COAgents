@@ -2,12 +2,11 @@ import math
 import sys
 from InstanceReader import InstanceReader
 from ALNS import AdaptiveLargeNeighborhoodSearch
-from ALNSLocal import ALNSLocal
+from ALNSPlus import ALNSPlus
 from os import path
-import time
 
 BASEDIR = path.dirname(path.abspath(__file__))
-DATADIR = "/../dataset/solomon/"
+DATADIR = "/../../../dataset/solomon/"
 
 import json
 import csv
@@ -19,12 +18,12 @@ def run(instance, initialSol = None):
 
     # algorithm parameters
     type = 0
-    limtime = 30.0
-    limIter = 500
+    limtime = 60.0
+    limIter = sys.maxsize
     text = True
     typeDouble = False
     ejec = 1
-    seed = int(time.time()) #323435 # Same as the hyper heuristic
+    seed = None
 
     # configuration
     delta = 0.025
@@ -36,10 +35,9 @@ def run(instance, initialSol = None):
     param = InstanceReader(file)
     param.setDistanceType(typeDouble)
     param.read()
-    param.BuildPyVRPData()
 
     # set algorithm
-    algorithm = ALNSLocal(param)
+    algorithm = ALNSPlus(param)
 
     # configuration
     algorithm.setDelta(delta)
@@ -56,7 +54,7 @@ def run(instance, initialSol = None):
     algorithm.setSeed(seed)
     algorithm.setOutput(text)
     algorithm.solve()
-    # algorithm.best.writeToJson(BASEDIR + DATADIR + 'sol/')
+    # algorithm.best.saveToJson(BASEDIR + DATADIR + f'sol/')
     # clear parameters
     param.clear()
     
@@ -65,7 +63,6 @@ def run(instance, initialSol = None):
 
 def calculateGap(bestCost, algBestCost):
     return (algBestCost - bestCost) / bestCost if bestCost > 0 else None
-
 
 def main():
     try:
@@ -77,42 +74,34 @@ def main():
     except json.JSONDecodeError:
         print("Error: Failed to parse JSON file.")
         return
-    
-    outputName = 'ALNSOnlyLocal_results.csv'
-    fieldnames = ['name', 'bestNVehicles', 'bestCost', 'algBestCost', 'algNVehicles', 'gap']
-    # Open the file and write the header once
-    with open(outputName, mode='w', newline='') as csvFile:
+
+    with open('gaps.csv', mode='w', newline='') as csvFile:
+        fieldnames = ['name', 'bestNVehicles', 'bestCost', 'algBestCost', 'algNVehicles', 'gap']
         writer = csv.DictWriter(csvFile, fieldnames=fieldnames)
         writer.writeheader()
-    
-    for name, details in data.items():
-        bestNVehicles = details.get('number_of_vehicles')
-        bestCost = details.get('cost')
-        try:
-            for _ in range(5):
+
+        for name, details in data.items():
+            bestNVehicles = details.get('number_of_vehicles')
+            bestCost = details.get('cost')
+            try:
                 algBestCost, algNVehicles = run(name)
                 gap = calculateGap(bestCost, algBestCost)
-                
-                # Open the file in append mode to write a single row
-                with open(outputName, mode='a', newline='') as csvFile:
-                    writer = csv.DictWriter(csvFile, fieldnames=fieldnames)
-                    writer.writerow({
-                        'name': name,
-                        'bestNVehicles': bestNVehicles,
-                        'bestCost': bestCost,
-                        'algBestCost': algBestCost,
-                        'algNVehicles': algNVehicles,
-                        'gap': gap
-                    })
-        except Exception as e:
-            print(f"Error processing {name}: {e}")
+
+                writer.writerow({
+                    'name': name,
+                    'bestNVehicles': bestNVehicles,
+                    'bestCost': bestCost,
+                    'algBestCost': algBestCost,
+                    'algNVehicles': algNVehicles,
+                    'gap': gap
+                })
+            except Exception as e:
+                print(f"Error processing {name}: {e}")
 
 if __name__ == "__main__":
-    main()
-    
-    # name  =  "C101"
-    # algBestCost, algNVehicles = run(name)
-    # print(f"{name}: Best Cost with HH {algBestCost}")
+    # main()
+    name  =  "C101"
+    algBestCost, algNVehicles = run(name)
         
         
         

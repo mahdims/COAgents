@@ -7,9 +7,11 @@ import sys
 import numpy as np
 import time
 
-PARENTDIR = path.abspath(path.join(path.dirname(__file__), '.'))
+PARENTDIR = path.abspath(path.join(path.dirname(__file__), '..'))
 # sys.path.append(PARENTDIR)
-sys.path.append(path.join(PARENTDIR , "./heuristics/"))
+sys.path.append(path.join(PARENTDIR , "./problems/vrp/heuristics/"))
+sys.path.append(path.join(PARENTDIR , "./problems/vrp/"))
+sys.path.append(PARENTDIR)
 sys.path.append(path.join(PARENTDIR , "./model/"))
 from ALNSLocal import ALNSLocal
 from Algorithm import Algorithm
