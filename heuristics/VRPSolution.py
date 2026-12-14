@@ -1,5 +1,5 @@
 import collections
-from ParameterReader import ParameterReader
+from ParameterReader import ParameterReader, SCALE_FACTOR
 import Utils as ut
 import json
 import copy
@@ -31,6 +31,14 @@ def stringToRoutes(routesStr : str) -> tuple[ float, list ] :
     return (cost, routes)
 
 class Solution:
+    # PyVRP sees distances scaled by SCALE_FACTOR but demands unscaled, so a load penalty of
+    # constFeas (unscaled distance units) is small per unit of overload and its local search
+    # accepts capacity violations. True scales the load penalty to PyVRP's distance units.
+    pyvrpLoadPenaltyScaled = False
+
+    def _pyvrp_load_penalty(self):
+        return self.constFeas * SCALE_FACTOR if self.pyvrpLoadPenaltyScaled else self.constFeas
+
     def __init__(self, param: ParameterReader):
         self.Id = '0'
         # Parameters
@@ -1723,7 +1731,7 @@ class Solution:
         neighbours = compute_neighbours(self.param.pyVRPData)
         ls = LocalSearch(self.param.pyVRPData, rng, neighbours)
         ls.add_route_operator(op_cls(self.param.pyVRPData))
-        penaltyCalc = CostEvaluator(load_penalties =[self.constFeas], 
+        penaltyCalc = CostEvaluator(load_penalties =[self._pyvrp_load_penalty()], 
                                          tw_penalty = self.constFeas, 
                                          dist_penalty=self.constFeas)
         vrp = ls.intensify(vrp, penaltyCalc)
@@ -1736,7 +1744,7 @@ class Solution:
         neighbours = compute_neighbours(self.param.pyVRPData)
         ls = LocalSearch(self.param.pyVRPData, rng, neighbours)
         ls.add_node_operator(op_cls(self.param.pyVRPData))
-        penaltyCalc = CostEvaluator(load_penalties =[self.constFeas], 
+        penaltyCalc = CostEvaluator(load_penalties =[self._pyvrp_load_penalty()], 
                                          tw_penalty = self.constFeas, 
                                          dist_penalty=self.constFeas)
         vrp = ls.search(vrp, penaltyCalc)

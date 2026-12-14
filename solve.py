@@ -50,6 +50,8 @@ def main():
     th.manual_seed(args.seed)
 
     from InstanceReader import InstanceReader
+    from VRPSolution import Solution
+    Solution.pyvrpLoadPenaltyScaled = True
     from HyperHeuristic import HyperHeuristic
     from beamHH import list_routes
     from inferance import build_load_model, build_load_E2E_model, deploy_model
