@@ -57,8 +57,8 @@ A thin slice of design sections 7.3 to 7.8:
 
 ## 3. The research agent's run
 
-A fresh-context agent (Opus) did orient, diagnose and ideate (26 min), then, after
-review, implement and evaluate (37 min). Each card was reviewed by a separate Fable
+A fresh-context research agent did orient, diagnose and ideate (26 min), then, after
+review, implement and evaluate (37 min). Each card was reviewed by a separate
 reviewer before any code. The harness and the operator ran the holdout tier; the
 agent never saw per-instance holdout results.
 
