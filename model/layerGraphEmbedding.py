@@ -2,7 +2,6 @@ import typing
 
 import numpy as np
 import torch as th
-import torch_geometric as tg
 
 from collections import OrderedDict
 

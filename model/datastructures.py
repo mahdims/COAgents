@@ -5,7 +5,6 @@ import multiprocessing.shared_memory
 
 import numpy as np
 import torch as th
-import h5py
 
 from dataclasses import dataclass
 
@@ -51,6 +50,7 @@ class Sample :
 # Save to hdf5
 def save_samples_hdf5(samples : typing.List[Sample], file_name : str) -> None:
     """Saves a list of Sample objects to an HDF5 file."""
+    import h5py
     with h5py.File(file_name, 'w') as f:
         for i, sample in enumerate(samples):
             # Create a group for each sample
@@ -85,6 +85,7 @@ def save_samples_hdf5(samples : typing.List[Sample], file_name : str) -> None:
 # Load from hdf5
 def load_samples_hdf5(file_name : str) -> typing.List[Sample] :
     """Loads a list of Sample objects from an HDF5 file."""
+    import h5py
     samples = []
     with h5py.File(file_name, 'r') as f:
         for key in f:
