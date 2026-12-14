@@ -19,7 +19,7 @@ reverseStats = {i: {"gaps":[], "tries": []} for i in range(7)}
 
 # Running Hyper Heuristic
 def runHH(fileName : str, model : th.nn.Module, modelE2E : th.nn.Module, data_dir : str, bestKnownCost : typing.Optional[ float ] = None,
-          problem_type : str = 'vrptw', device_id : int = 0, verbose=True) -> typing.Tuple[ float, float, float] :
+          problem_type : str = 'vrptw', device_id : int = 0, verbose=True, full_history : bool = False) -> typing.Tuple[ float, float, float] :
     path2file = data_dir + f"{fileName}.txt"
     assert path.isfile(path2file) , "File {:s} is not found".format(path2file)
     # algorithm parameters
@@ -39,6 +39,7 @@ def runHH(fileName : str, model : th.nn.Module, modelE2E : th.nn.Module, data_di
     assert instance.nVehicles <=  228 , "Too many nVechicles in instance {:s}".format(fileName)
     # set algorithm
     algorithm = HyperHeuristic(instance, problem_type=problem_type, model=model, modelE2E=modelE2E, device_id=device_id, verbose=verbose)
+    algorithm.activeBasinOnly = not full_history
 
     # configuration
     algorithm.setDelta(delta)
@@ -71,6 +72,8 @@ if __name__ == "__main__" :
     parser.add_argument('-i', '--instance',     default="instance_0",            type=str, dest="instance",     help="Instance name without the .txt extension")
     parser.add_argument('-t', '--problem_type', default="vrptw", choices=["cvrp", "vrptw"], type=str, dest="problem_type", help="'cvrp' or 'vrptw'")
     parser.add_argument('-g', '--gpu',          default=0,                       type=int, dest="gpu_id",       help="GPU id: CUDA if present, else the Mac GPU (MPS); -1 for CPU")
+    parser.add_argument('--full_history', action="store_true", dest="full_history",
+                        help="Feed the move network the whole search history, as in the released method (default: active basin only)")
     args = parser.parse_args()
 
     problem_type = args.problem_type
@@ -102,7 +105,7 @@ if __name__ == "__main__" :
         print("Worker{:d}. Succeed in deploy jumps model from {:s} at {:d} gpu".format(gpu_id, "/checkpointsE2E/", gpu_id))
 
     (algBestCost, algNVehicles, time_to_finsih) = runHH(args.instance, model, modelE2E, data_dir, bestKnownCost,
-                                                        problem_type = problem_type, device_id = gpu_id, verbose = True)
+                                                        problem_type = problem_type, device_id = gpu_id, verbose = True, full_history = args.full_history)
 
     if bestKnownCost :
         print("cost {:.4f} | vehicles {:d} | gap {:.2%} | time {:.1f}s".format(algBestCost, algNVehicles, (algBestCost - bestKnownCost) / bestKnownCost, time_to_finsih))
