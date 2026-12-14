@@ -41,10 +41,25 @@ Paired over the 30 runs, random choice ends 7.2 makespan units better than the l
 - **Reward per CPU second misleads the adaptive controllers.** The bandit and roulette reward improvement per second, which favours the very cheap N7 descent (60 % of the bandit's CPU) and ends worse than uniform choice. This is the time-normalised labelling problem of design section 6.3 showing up already. The trained move agent must not learn from per-second improvement alone; the E3 comparison of time-normalised and fixed-budget labels is needed.
 - **There is room for the networks to help.** The uniform mix is a weak policy (it ignores the state), yet it already leads. A learned node and move choice that does better than random is the E3 target.
 
+## The SLIM jump (Level 0, design section 5)
+
+Same runs with random move choice, but the jump is the frozen SLIM network instead of the kick (`--jump slim`). The network proposes 16 schedules. Each keeps the best solution's schedule up to a random time between 20 and 80 % of its makespan; the first jump samples whole schedules. The jump keeps the proposal farthest in machine order from the best solution, among those within 5 % of the best proposal. Torch runs on one thread so that CPU budgets compare.
+
+| set | kick jump | SLIM jump | SLIM better / tied / worse |
+|---|---|---|---|
+| ta01–ta05 (15x15) | 1.49 | 1.81 | 2 / 1 / 7 |
+| ta06–ta10 (15x15) | 1.40 | 1.32 | 4 / 2 / 4 |
+| ta21–ta25 (20x20) | 3.75 | 3.06 | 7 / 0 / 3 |
+| all | 2.21 | 2.06 | 13 / 3 / 14 |
+
+The SLIM jump costs CPU: about 0.1 to 0.4 s per jump, so runs make about 870 move calls and 68 jumps against 1,584 calls and 126 jumps with the kick. On 20x20 it pays off (0.7 points lower gap, better in 7 of 10 runs). On 15x15 it is even or worse. Ten runs per size are too few to call either difference firm. Taken together, the SLIM jump is worth keeping as the default for larger instances, and the larger Taillard sizes should be checked next.
+
+Note on instance files: the Taillard files in the SLIM repository differ from JSPLIB's (and Taillard's originals) in 4 to 8 processing times on each of ta01–ta10, all off by one (for example 56 instead of 57). This repository uses JSPLIB's files. SLIM's published results on ta01–ta10 are for its own files.
+
 ## Not covered
 
 - Larger instances (30x20 and up), longer budgets, more seeds. The machine was heavily loaded during these runs; CPU-time budgets keep that from changing the results much, but wall-clock times are not comparable.
-- The SLIM/L2D jump (design section 5): the jump here is the placeholder kick.
+- The L2D proposer (design section 5).
 - DMU instances: JSPLIB does not include them.
 
 ## Reproduce
