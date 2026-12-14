@@ -276,6 +276,6 @@ and `search_key`, `descent_moves`, `cost_scale` when present) and imports nothin
   sweep alone (move labels spread over 10 move ids). About 25 s of labelling per instance.
 
 Measured on one core (seven-solution basins, two solutions expanded): VRPTW-100 about 0.75 s per
-expanded solution after reusing solution objects and reading key and code directly (2.9 s before) (19 moves, each followed by a 19-move sweep), job shop 10x5 about 0.15 s.
+expanded solution after reusing solution objects and reading key and code directly (2.9 s before; 19 moves, each followed by a 19-move sweep), job shop 10x5 about 0.15 s.
 Routing is above the plan's 0.5 to 1.5 s estimate. The state sampler (which run, which
 moments) is not part of this module; it comes with the on-policy corpus (card M8).
