@@ -194,7 +194,7 @@ def _usage(procs) -> typing.Tuple[float, float, int]:
 
 def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], instance_path: str,
             seed: int, budget: float, mode: str = "cpu", scratch: typing.Optional[str] = None,
-            keep: bool = False, extra_env: typing.Optional[dict] = None) -> dict:
+            keep: bool = False, extra_env: typing.Optional[dict] = None, core: typing.Optional[int] = None) -> dict:
     """cmd_fn(instance_file, out_dir, seed, budget) -> argv. Returns a result record."""
     inst = checker.parse(instance_path)
     work = tempfile.mkdtemp(prefix="arun_", dir=scratch)
@@ -215,6 +215,8 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         env.update(extra_env)
 
     argv = cmd_fn(inst_file, out, seed, budget)
+    if core is not None:   # pin the whole run to one core (Linux): it cannot use more
+        argv = ["taskset", "-c", str(core)] + argv
     log = open(os.path.join(work, "solver.log"), "wb")
     t0 = time.monotonic()
     t0_epoch = time.time()
