@@ -7,7 +7,7 @@ from os import path
 import time
 
 BASEDIR = path.dirname(path.abspath(__file__))
-DATADIR = "/../dataset/solomon/"
+DATADIR = "/../../../dataset/solomon/"
 
 import json
 import csv

@@ -27,7 +27,7 @@ THIS_REPO = path.abspath(path.join(path.dirname(__file__), "..", ".."))
 
 def cmd_record(args) :
     REPO = path.abspath(args.repo)
-    sys.path[:0] = [REPO, path.join(REPO, "heuristics"), path.join(REPO, "model")]
+    sys.path[:0] = [REPO, path.join(REPO, "core"), path.join(REPO, "problems", "vrp"), path.join(REPO, "problems", "vrp", "heuristics"), path.join(REPO, "model")]
     os.environ["COAGENTS_DEVICE"] = args.device
     import numpy as np
     import torch as th

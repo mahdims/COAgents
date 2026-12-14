@@ -65,7 +65,7 @@ def make(d, split, per_stratum, seed_base, gen_path):
 def ref(d, task, ntasks, seconds):
     from pyvrp import solve
     from pyvrp.stop import MaxRuntime
-    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "heuristics"))
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "problems", "vrp", "heuristics"))
     from InstanceReader import InstanceReader
     m = json.load(open(os.path.join(d, "manifest.json")))
     os.makedirs(os.path.join(d, "refs"), exist_ok=True)

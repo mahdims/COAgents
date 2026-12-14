@@ -3,12 +3,13 @@ import typing
 from os import path
 import torch as th
 import sys
+sys.path.append(path.join(path.dirname(path.abspath(__file__)), "core"))
 from HyperHeuristic import HyperHeuristic
 import time
 
 PARENTDIR = path.abspath(path.join(path.dirname(__file__), '..'))
 
-sys.path.append(path.join(PARENTDIR , "./heuristics/"))
+sys.path.append(path.join(path.dirname(path.abspath(__file__)), "problems", "vrp", "heuristics"))
 sys.path.append(path.join(PARENTDIR , "./model/"))
 from InstanceReader import InstanceReader
 from VRPSolution import Solution

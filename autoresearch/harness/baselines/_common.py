@@ -5,7 +5,7 @@ import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-sys.path.append(os.path.join(REPO, "heuristics"))
+sys.path.append(os.path.join(REPO, "problems", "vrp", "heuristics"))
 
 
 def parse_args(doc):

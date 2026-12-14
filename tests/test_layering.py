@@ -23,31 +23,30 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 # Problem-independent code, as globs relative to the repository root.
 CORE = [
-    "HyperHeuristic.py",
-    "historyHH.py",
+    "core/*.py",
     "model/*.py",
     "problems/base.py",
     "training/core/*.py",
 ]
 
 # Problem-specific modules imported by flat name (their folders are put on sys.path).
-FLAT_PROBLEM_DIRS = ["heuristics"]
-FLAT_PROBLEM_FILES = ["beamHH.py", "distoryHH.py"]
+FLAT_PROBLEM_DIRS = ["problems/vrp/heuristics"]
+FLAT_PROBLEM_FILES = ["problems/vrp/beamHH.py", "problems/vrp/distoryHH.py"]
 # Packages whose sub-packages, except the listed shared ones, are problem-specific.
 PROBLEM_PACKAGES = {"problems": {"base"}, "training": {"core", "models"}}
 
 # Imports the core still has. Remove an entry when its import goes.
 ALLOWED = {
-    ("HyperHeuristic.py", "ALNSLocal"),
-    ("HyperHeuristic.py", "Algorithm"),
-    ("HyperHeuristic.py", "ParameterReader"),
-    ("HyperHeuristic.py", "VRPSolution"),
-    ("HyperHeuristic.py", "beamHH"),
-    ("HyperHeuristic.py", "distoryHH"),
-    ("HyperHeuristic.py", "problems.vrp"),
-    ("historyHH.py", "InstanceReader"),
-    ("historyHH.py", "VRPSolution"),
-    ("historyHH.py", "beamHH"),
+    ("core/HyperHeuristic.py", "ALNSLocal"),
+    ("core/HyperHeuristic.py", "Algorithm"),
+    ("core/HyperHeuristic.py", "ParameterReader"),
+    ("core/HyperHeuristic.py", "VRPSolution"),
+    ("core/HyperHeuristic.py", "beamHH"),
+    ("core/HyperHeuristic.py", "distoryHH"),
+    ("core/HyperHeuristic.py", "problems.vrp"),
+    ("core/historyHH.py", "InstanceReader"),
+    ("core/historyHH.py", "VRPSolution"),
+    ("core/historyHH.py", "beamHH"),
 }
 
 
@@ -59,7 +58,7 @@ def core_files():
 
 
 def flat_problem_modules():
-    names = {os.path.splitext(f)[0] for f in FLAT_PROBLEM_FILES}
+    names = {os.path.splitext(os.path.basename(f))[0] for f in FLAT_PROBLEM_FILES}
     for d in FLAT_PROBLEM_DIRS:
         names.update(os.path.splitext(os.path.basename(p))[0]
                       for p in glob.glob(os.path.join(REPO, d, "*.py")))

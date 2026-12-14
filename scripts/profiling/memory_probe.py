@@ -45,7 +45,7 @@ import time
 from os import path
 
 REPO = path.abspath(path.join(path.dirname(__file__), "..", ".."))
-sys.path[:0] = [REPO, path.join(REPO, "heuristics"), path.join(REPO, "model")]
+sys.path[:0] = [REPO, path.join(REPO, "core"), path.join(REPO, "problems", "vrp"), path.join(REPO, "problems", "vrp", "heuristics"), path.join(REPO, "model")]
 
 VARIANTS = ("moves", "jump", "jump_row", "jump_chunk", "hellinger", "hellinger_mm")
 

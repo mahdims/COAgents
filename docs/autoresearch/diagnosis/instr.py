@@ -1,6 +1,6 @@
 import sys, os, json, time
 REPO, INST, PT, B, OUT = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
-sys.path[:0] = [REPO, os.path.join(REPO, "heuristics"), os.path.join(REPO, "model")]
+sys.path[:0] = [REPO, os.path.join(REPO, "core"), os.path.join(REPO, "problems", "vrp"), os.path.join(REPO, "problems", "vrp", "heuristics"), os.path.join(REPO, "model")]
 import random, numpy as np, torch as th
 th.set_num_threads(1); random.seed(1); np.random.seed(1); th.manual_seed(1)
 import historyHH

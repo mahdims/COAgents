@@ -7,7 +7,7 @@ import typing
 import numpy as np
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-for sub in ("heuristics", "model", ""):
+for sub in ("core", "problems/vrp", "problems/vrp/heuristics", "model", ""):
     p = os.path.join(ROOT, sub)
     if p not in sys.path:
         sys.path.append(p)

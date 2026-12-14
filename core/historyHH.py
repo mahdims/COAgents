@@ -5,6 +5,7 @@ import typing
 import torch as th
 import numpy as np
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../problems/vrp'))
 from beamHH import list_routes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -13,7 +14,7 @@ sys.path.append(os.path.join(BASE_DIR, '../model'))
 from datastructures import Sample, VRP_MAX_NODES, VRP_MAX_DUMMY_DEPOTS, PARAM_NEDGES_TYPE, PARAM_UI_DIM, PARAM_UP_DIM, PARAM_VI_DIM, PARAM_VP_DIM
 from layerGraphEmbedding import get_rw_landing_probs
 
-sys.path.append(os.path.join(BASE_DIR, '../heuristics'))
+sys.path.append(os.path.join(BASE_DIR, '../problems/vrp/heuristics'))
 from InstanceReader import InstanceReader
 from VRPSolution import Solution
 

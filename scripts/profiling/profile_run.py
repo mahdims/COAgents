@@ -31,7 +31,7 @@ from collections import defaultdict
 from os import path
 
 REPO = path.abspath(path.join(path.dirname(__file__), "..", ".."))
-sys.path[:0] = [REPO, path.join(REPO, "heuristics"), path.join(REPO, "model")]
+sys.path[:0] = [REPO, path.join(REPO, "core"), path.join(REPO, "problems", "vrp"), path.join(REPO, "problems", "vrp", "heuristics"), path.join(REPO, "model")]
 
 
 def parse_args() :
