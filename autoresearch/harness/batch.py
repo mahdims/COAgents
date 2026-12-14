@@ -280,6 +280,7 @@ def main():
                    "gap": stats.gap_pp(fin["cost"], it["ref"]) if ok else None,
                    "pi": stats.primal_integral_pp(r["curve"], it["ref"], budget) if anytime else None,
                    "progress": r.get("progress"),
+                   "first": r["curve"][0]["t"] if r["curve"] else None,
                    **{k2: r[k2] for k2 in ("cpu", "wall", "peak_rss_mb", "max_threads", "max_procs", "n_writes",
                                            "n_infeasible_writes", "trace", "ended", "violations", "errors", "log_tail")},
                    "curve": r["curve"]}
@@ -411,22 +412,7 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None, tra
         s["arms"][n]["gap_by_stratum"] = {k: _mean(v) for k, v in sorted(by_stratum.items())}
     base = names[0]
     for n in names[1:]:
-        comp = {}
-        for met in ("gap", "pi"):
-            pi = per_item(results, [base, n], met)
-            pairs = [(it, v[n] - v[base]) for it, v in pi.items() if v[base] is not None and v[n] is not None]
-            if len(pairs) < 2:
-                comp[met] = None
-                continue
-            diffs = [d for _, d in pairs]
-            mean, lo, hi = stats.bootstrap_ci(diffs, [strata[it] for it, _ in pairs])
-            st = {}
-            for it, d in pairs:
-                st.setdefault(strata[it], []).append(d)
-            comp[met] = {"n": len(pairs), "mean": mean, "lo": lo, "hi": hi, "wilcoxon_p": stats.wilcoxon_p(diffs),
-                         "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
-                         "losses": sum(d > 1e-9 for d in diffs),
-                         "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
+        comp = paired(results, strata, base, n)
         # Peak memory, paired by item: ratio of means, candidate over baseline.
         mem = per_item(results, [base, n], "peak_rss_mb", ok_only=False)
         mp = [(v[base], v[n]) for v in mem.values() if v[base] and v[n]]
@@ -442,7 +428,43 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None, tra
             comp["decision"] = decide(comp, s["arms"][n], metric, decides, tier_name, audit.get(n, ()),
                                       comp["net_code_lines"])
         s["comparisons"][n] = comp
+    # Candidates against each other: informational, never a decision (pick the better
+    # candidate here, then run it alone against the baseline under the keep rule).
+    s["cross"] = {f"{x} - {y}": {k: v for k, v in paired(results, strata, y, x).items() if k in ("gap", "pi")}
+                  for i, y in enumerate(names[1:]) for x in names[i + 2:]}
     return s
+
+
+def paired(results, strata, base, n):
+    """Paired per-item comparison of arm n against arm base on gap and primal integral,
+    plus the paired change in time to first incumbent (median, overall and by stratum)."""
+    comp = {}
+    for met in ("gap", "pi"):
+        pi = per_item(results, [base, n], met)
+        pairs = [(it, v[n] - v[base]) for it, v in pi.items() if v[base] is not None and v[n] is not None]
+        if len(pairs) < 2:
+            comp[met] = None
+            continue
+        diffs = [d for _, d in pairs]
+        mean, lo, hi = stats.bootstrap_ci(diffs, [strata[it] for it, _ in pairs])
+        st = {}
+        for it, d in pairs:
+            st.setdefault(strata[it], []).append(d)
+        comp[met] = {"n": len(pairs), "mean": mean, "lo": lo, "hi": hi, "wilcoxon_p": stats.wilcoxon_p(diffs),
+                     "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
+                     "losses": sum(d > 1e-9 for d in diffs),
+                     "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
+    fi = per_item(results, [base, n], "first", ok_only=False)
+    fp = [(it, v[n] - v[base], v[base]) for it, v in fi.items() if v[base] is not None and v[n] is not None]
+    if fp:
+        st = {}
+        for it, d, b in fp:
+            st.setdefault(strata[it], []).append((d, d / b if b > 0 else None))
+        comp["first_incumbent"] = {
+            "median_change_s": _median([d for _, d, _ in fp]),
+            "by_stratum": {k: {"median_change_s": _median([d for d, _ in v]),
+                               "median_change_rel": _median([r for _, r in v])} for k, v in sorted(st.items())}}
+    return comp
 
 
 def decide(comp, arm, metric, decides, tier_name, flags=(), net_lines=None):
@@ -520,6 +542,10 @@ def report(ledger, results, split, names):
                 print(f"    {met:3s} mean {x['mean']:+.3f} pp  95% CI [{x['lo']:+.3f}, {x['hi']:+.3f}]  "
                       f"W/T/L {x['wins']}/{x['ties']}/{x['losses']}  wilcoxon p {x['wilcoxon_p']:.3f}")
                 print("        by stratum: " + ", ".join(f"{k} {v:+.3f}" for k, v in x["by_stratum"].items()))
+        if c.get("first_incumbent"):
+            f = c["first_incumbent"]
+            print(f"    time to first incumbent, paired median change {f['median_change_s']:+.2f} s; by stratum: " +
+                  ", ".join(f"{k} {v['median_change_s']:+.2f} s ({_pct(v['median_change_rel'])})" for k, v in f["by_stratum"].items()))
         if c.get("net_code_lines") is not None:
             print(f"    net code lines {c['net_code_lines']:+d}")
         if c.get("memory"):
@@ -527,6 +553,10 @@ def report(ledger, results, split, names):
         print(f"    decision: {c['decision']}")
         if ledger["arms"][n].get("audit_flags"):
             print(f"    audit flags in the diff: {ledger['arms'][n]['audit_flags']}")
+    for k, c in s.get("cross", {}).items():
+        x = c.get("gap")
+        if x:
+            print(f"  {k} (candidates, informational): gap {x['mean']:+.3f} pp  95% CI [{x['lo']:+.3f}, {x['hi']:+.3f}]")
     if split == "dev":
         print("  per instance (gap pp, seeds averaged):")
         pi = per_item(results, names, "gap")
@@ -536,6 +566,10 @@ def report(ledger, results, split, names):
         if not r["ok"]:
             print(f"  FAIL {r['arm']} {r['item'][:8]} rep{r['rep']}: ended={r['ended']} viol={r['violations']} "
                   f"errors={r['errors'][:2]}" + (f"\n    log: {r['log_tail'][-400:]}" if split == "dev" else ""))
+
+
+def _pct(x):
+    return "n/a" if x is None else f"{100 * x:+.0f} %"
 
 
 def _f(x):
