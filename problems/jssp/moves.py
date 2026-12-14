@@ -234,6 +234,7 @@ def kick(schedule : Schedule, rng, swaps : int = 3) -> None :
     """Random adjacent swaps on two random machines (cyclic ones are undone),
     then N5 descent."""
     inst = schedule.instance
+    if inst.n < 2 : return  # one job: every machine order is fixed
     for i in rng.sample(range(inst.m), min(2, inst.m)) :
         for _ in range(swaps) :
             schedule.swap(i, rng.randrange(inst.n - 1))

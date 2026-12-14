@@ -99,6 +99,18 @@ def check_moves(seed : int, n : int, m : int) :
         assert sol.makespan >= inst.lower_bound
 
 
+def check_tiny() :
+    # Degenerate sizes: one job, one machine, or both. Every move must run.
+    for (n, m) in ((1, 3), (3, 1), (1, 1), (2, 2)) :
+        inst = generate_taillard(n, m, 0) ; adapter = JSSPAdapter(inst) ; rng = random.Random(0)
+        sol = adapter.new_solution(rng) ; adapter.initial_solution(sol)
+        for move_id in range(adapter.n_moves) :
+            adapter.apply_move(move_id, sol)
+            assert adapter.is_feasible(sol) and brute_force_makespan(inst, sol.sequence) == sol.makespan
+        (jumped, _) = JSSPKickModule(adapter).jump(None, sol.sequence.ravel(), 0, 0, rng)
+        assert adapter.is_feasible(jumped)
+
+
 def check_adapter(instance : JSSPInstance) :
     adapter = JSSPAdapter(instance)
     assert isinstance(adapter, ProblemAdapter)
@@ -140,6 +152,7 @@ if __name__ == "__main__" :
     check_dataset()
     for (seed, n, m) in [(s, 3 + s % 9, 2 + (s * 7) % 9) for s in range(24)] :
         check_moves(seed, n, m)
+    check_tiny()
     check_adapter(ft06)
     print("jssp adapter: ok")
     (iters, makespan) = run_core(ft06)
