@@ -35,7 +35,7 @@ def perturb(ref, ref_arcs, target_gap: float, rng: random.Random, max_steps: int
     for _ in range(max_steps):
         if pending:
             cur.addPenalizedEdges(pending.pop())
-        applyHeuristics(rng.randrange(common.PENALTY_MOVES), cur)
+        applyHeuristics(rng.choice(common.PERTURB_MOVES), cur)
         plain = common.copy_solution(cur, rng)
         if not plain.isFeasible():
             continue

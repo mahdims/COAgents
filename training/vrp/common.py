@@ -17,6 +17,9 @@ from VRPSolution import Solution            # noqa: E402
 
 N_MOVES = 19          # local-search moves 0..18 (historyHH.applyHeuristics)
 PENALTY_MOVES = 7     # moves 0..6 honour Solution.addPenalizedEdges
+# Moves used to perturb: intra-route 2-opt (move 2) is left out because it can cycle
+# forever when reference arcs are penalised (reversed arcs are not penalised).
+PERTURB_MOVES = (0, 1, 3, 4, 5, 6)
 
 
 def load_instance(path: str) -> InstanceReader:

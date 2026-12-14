@@ -65,7 +65,8 @@ Per training instance:
    `Solution.addPenalizedEdges` on one more arc of `s*` at a time and apply a random move,
    until the true cost is at least `(1 + g) cost(s*)`; accepted if the gap is at most
    `max(2g, g + 0.5 %)`, else retried. Only moves 0 to 6 honour the arc penalty (the PyVRP
-   moves 7 to 18 use their own cost evaluator), so perturbation draws from those.
+   moves 7 to 18 use their own cost evaluator), so perturbation draws from those, except intra-route 2-opt (move 2), which can cycle
+   forever under the arc penalty (it hung 13 % of instances in the first Fir run).
 3. **Improve**: remove the penalty and grow a search graph from the perturbed solution.
    At each expanded node all 19 moves are applied, each with its own seed (moves 0 to 6
    are randomised); every improving, new result becomes a child, linked by an edge of
