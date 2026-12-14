@@ -5,8 +5,8 @@ from os import path
 import numpy as np
 import torch as th
 
-import networkx as nx
 def adj_matrix_to_routes(adj_matrix):
+    import networkx as nx
     # 1. Build DiGraph from adjacency matrix
     G = nx.from_numpy_array(adj_matrix, create_using=nx.DiGraph())
     # 2. Compute in‐ and out‐degree of each node

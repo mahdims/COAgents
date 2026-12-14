@@ -104,13 +104,21 @@ class VRPHeatmapModule(ProblemModule) :
         self.E2E_model = E2E_model
         self.device_id = device_id
         self.beam      = constrainedBeamHH(instance, beam_width=beam_width)
-        # Hellinger jump options. 'stock' reproduces the released behaviour, in which the
-        # reference mask is inverted with ~ on uint8 (254/255 instead of 0/1); 'binary' uses
-        # a 0/1 complement. Candidates: 'all' solutions, or each basin's best solution.
+        # Hellinger jump options. 'binary' uses a 0/1 complement of the reference mask; 'stock'
+        # reproduces the released behaviour, in which the mask is inverted with ~ on uint8
+        # (254/255 instead of 0/1). Candidates: each basin's best solution ('basin_best') or
+        # all solutions ('all', released).
+        self.hellingerReference  = 'binary'
+        self.hellingerCandidates = 'basin_best'
+        # Replace the jump network's zero-weight attention by a basin mean (less memory and time
+        # per jump call). Applies only when the loaded query and key weights are zero; it changes
+        # float rounding, so seeded runs differ from the released code.
+        self.jumpBasinMean = True
+
+    # The released jump behaviour (all three options above at their original values)
+    def use_released_jump(self) -> None :
         self.hellingerReference  = 'stock'
         self.hellingerCandidates = 'all'
-        # Replace the jump network's zero-weight attention by a basin mean (less memory and
-        # time per jump call; changes float rounding, so off by default)
         self.jumpBasinMean = False
 
     def prepare(self) -> None :

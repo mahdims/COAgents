@@ -13,3 +13,6 @@ pyvrp==0.11.*
 
 # Imported by model/layerGraphEmbedding.py (positional encodings)
 torch_geometric>=2.5
+
+# Job shop evaluation (problems/jssp); optional, the code runs without it, slower
+numba>=0.61

@@ -1,0 +1,165 @@
+"""Job shop search without learning (E2 in docs/ideas/jssp-integration-design.md).
+
+The loop has the core's shape, with no networks: a basin of solutions grows
+from its start until the search stagnates (no new best for STAGNATION steps) or
+the basin is full, then the jump module restarts from a perturbed best. Each
+step picks a solution of the basin (node) and a move, applies it, and adds the
+result to the basin. Controllers differ only in how they pick the move:
+
+    random     uniform over the moves
+    roulette   adaptive roulette wheel: weights follow the mean improvement per
+               CPU second of each move, with a floor
+    bandit     UCB1 on the same reward
+    only:<k>   move k alone (each move's own strength)
+
+The jump is the kick (default) or the frozen SLIM proposer (--jump slim).
+
+Nodes are chosen uniformly from the current basin. Budgets are CPU seconds of
+this process (time.process_time), so a loaded machine does not change results
+much. Usage:
+
+    python scripts/jssp/baselines.py run --set taillard --instances ta01 ta02 --seconds 10 --seeds 0 1 --out runs.jsonl
+    python scripts/jssp/baselines.py report runs.jsonl
+"""
+import argparse
+import json
+import math
+import os
+import random
+import sys
+import time
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path[:0] = [REPO, os.path.join(REPO, "model"), os.path.join(REPO, "heuristics")]
+
+import numpy as np
+import torch
+
+# Budgets are process CPU time, which counts every thread: keep torch on one
+torch.set_num_threads(1)
+
+from problems.jssp.instance import read_orlib
+from problems.jssp.adapter import JSSPAdapter
+from problems.jssp.jump import JSSPKickModule, SLIMJumpModule
+from problems.jssp.moves import MOVE_NAMES
+
+STAGNATION = 12   # the core's stagnation threshold
+BASIN_CAP  = 96   # the core's basin size cap
+
+
+class Controller :
+    def __init__(self, kind : str, n_moves : int, rng : random.Random) -> None :
+        self.kind = kind ; self.n = n_moves ; self.rng = rng
+        self.count = np.zeros(n_moves) ; self.reward = np.zeros(n_moves) ; self.total = 0
+
+    def pick(self) -> int :
+        if self.kind.startswith("only:") : return int(self.kind.split(":")[1])
+        if self.kind == "random" : return self.rng.randrange(self.n)
+        untried = np.flatnonzero(self.count == 0)
+        if len(untried) : return int(untried[0])
+        mean = self.reward / self.count
+        if self.kind == "roulette" :
+            weights = np.maximum(mean, 0.) + 0.05 * max(mean.max(), 1e-9)
+            return int(self.rng.choices(range(self.n), weights=weights.tolist())[0])
+        if self.kind == "bandit" :
+            scale = max(mean.max(), 1e-9)
+            ucb = mean / scale + math.sqrt(2.) * np.sqrt(math.log(self.total) / self.count)
+            return int(np.argmax(ucb))
+        raise ValueError(self.kind)
+
+    def update(self, move : int, gain : float, seconds : float) -> None :
+        # Reward: relative improvement of the result over the node, per CPU second
+        self.count[move] += 1 ; self.total += 1
+        self.reward[move] += max(gain, 0.) / max(seconds, 1e-4)
+
+
+def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_kind : str = "kick") -> dict :
+    inst = read_orlib(instance_path)
+    adapter = JSSPAdapter(inst) ; rng = random.Random(seed)
+    jump = JSSPKickModule(adapter) if jump_kind == "kick" else SLIMJumpModule(adapter)
+    ctrl = Controller(kind, adapter.n_moves, rng)
+    start = adapter.new_solution(rng) ; adapter.initial_solution(start)
+    basin = [start] ; best = start.copy() ; since_best = 0
+    calls = np.zeros(adapter.n_moves, dtype=np.int64) ; cpu = np.zeros(adapter.n_moves)
+    trace = [(0., best.makespan)] ; t0 = time.process_time() ; steps = 0 ; jumps = 0
+    while time.process_time() - t0 < seconds :
+        if since_best >= STAGNATION or len(basin) >= BASIN_CAP :
+            (sol, _) = jump.jump(None, best.sequence.ravel(), steps, jumps, rng)
+            basin = [sol] ; since_best = 0 ; jumps += 1
+        node = basin[rng.randrange(len(basin))]
+        move = ctrl.pick() ; sol = node.copy()
+        t = time.process_time() ; adapter.apply_move(move, sol) ; dt = time.process_time() - t
+        calls[move] += 1 ; cpu[move] += dt ; steps += 1
+        ctrl.update(move, (node.makespan - sol.makespan) / node.makespan, dt)
+        basin.append(sol)
+        if sol.makespan < best.makespan :
+            best = sol.copy() ; since_best = 0 ; trace.append((time.process_time() - t0, best.makespan))
+        else :
+            since_best += 1
+    assert adapter.is_feasible(best)
+    return {"instance" : os.path.basename(instance_path)[:-4], "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind,
+            "start" : start.makespan, "best" : best.makespan, "steps" : steps, "jumps" : jumps,
+            "calls" : calls.tolist(), "cpu" : cpu.round(3).tolist(), "trace" : trace}
+
+
+def cmd_run(a) -> None :
+    kinds = a.controllers or (["random", "roulette", "bandit"] + [f"only:{k}" for k in range(len(MOVE_NAMES))])
+    valid = {"random", "roulette", "bandit"} | {f"only:{k}" for k in range(len(MOVE_NAMES))}
+    unknown = [k for k in kinds if k not in valid]
+    if unknown :
+        sys.exit(f"unknown controllers {unknown}; choose from {sorted(valid)}")
+    done = set()
+    if os.path.exists(a.out) :
+        with open(a.out) as f :
+            previous = [json.loads(line) for line in f]
+        budgets = {(r["seconds"], r.get("jump", "kick")) for r in previous}
+        if budgets and budgets != {(a.seconds, a.jump)} :
+            sys.exit(f"{a.out} holds runs with (budget, jump) {sorted(budgets)}, not {(a.seconds, a.jump)}: use another output file")
+        done = {(r["instance"], r["controller"], r["seed"]) for r in previous}
+    for name in a.instances :
+        path = os.path.join(REPO, "dataset", "jssp", a.set, name + ".txt")
+        for seed in a.seeds :
+            for kind in kinds :
+                if (name, kind, seed) in done : continue
+                r = run_one(path, kind, seed, a.seconds, a.jump)
+                with open(a.out, "a") as f : f.write(json.dumps(r) + "\n")
+                print(f"{name} {kind:10s} seed {seed}: {r['start']} -> {r['best']} ({r['steps']} steps, {r['jumps']} jumps)", flush=True)
+
+
+def cmd_report(a) -> None :
+    rows = [] ; best_known = {}
+    for path in a.files :
+        with open(path) as f : rows += [json.loads(line) for line in f]
+    for s in ("taillard", "classic") :
+        with open(os.path.join(REPO, "dataset", "jssp", s, "BestObj.json")) as f :
+            for (k, v) in json.load(f).items() : best_known[k] = v["cost"] or v["lower"]
+    budgets = sorted({(r["seconds"], r.get("jump", "kick")) for r in rows})
+    if len(budgets) != 1 :
+        sys.exit(f"the files mix (budget, jump) settings {budgets}; report one at a time")
+    kinds = sorted({r["controller"] for r in rows}, key=lambda k : (k.startswith("only"), k))
+    instances = sorted({r["instance"] for r in rows})
+    gap = lambda r : 100. * (r["best"] - best_known[r["instance"]]) / best_known[r["instance"]]
+    print(f"Mean gap to best known, % ({len(instances)} instances, seeds {sorted({r['seed'] for r in rows})}, {rows[0]['seconds']} CPU s, {rows[0].get('jump', 'kick')} jump)\n")
+    print("| controller | mean gap | wins | steps | share of CPU per move |")
+    print("|---|---|---|---|---|")
+    by = {k : [r for r in rows if r["controller"] == k] for k in kinds}
+    per_instance_best = {(r["instance"], r["seed"]) : min(x["best"] for x in rows if x["instance"] == r["instance"] and x["seed"] == r["seed"]) for r in rows}
+    for k in kinds :
+        rs = by[k] ; name = k if not k.startswith("only:") else "only " + MOVE_NAMES[int(k[5:])]
+        cpu = np.sum([r["cpu"] for r in rs], axis=0) ; share = cpu / max(cpu.sum(), 1e-9)
+        wins = sum(r["best"] == per_instance_best[(r["instance"], r["seed"])] for r in rs)
+        shares = " ".join(f"{100 * x:.0f}" for x in share) if not k.startswith("only") else "-"
+        print(f"| {name} | {np.mean([gap(r) for r in rs]):.2f} | {wins}/{len(rs)} | {int(np.mean([r['steps'] for r in rs]))} | {shares} |")
+    print("\nMove order for the CPU shares: " + ", ".join(MOVE_NAMES))
+
+
+if __name__ == "__main__" :
+    p = argparse.ArgumentParser() ; sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--set", default="taillard") ; r.add_argument("--instances", nargs="+", required=True)
+    r.add_argument("--controllers", nargs="*") ; r.add_argument("--seeds", nargs="+", type=int, default=[0])
+    r.add_argument("--seconds", type=float, default=10.) ; r.add_argument("--out", required=True)
+    r.add_argument("--jump", choices=("kick", "slim"), default="kick")
+    s = sub.add_parser("report") ; s.add_argument("files", nargs="+")
+    a = p.parse_args()
+    cmd_run(a) if a.cmd == "run" else cmd_report(a)
