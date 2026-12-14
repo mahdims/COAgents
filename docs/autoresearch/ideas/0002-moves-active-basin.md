@@ -1,0 +1,54 @@
+# 0002 Move network on the active basin only
+
+- Id: 0002
+- Date: 2026-12-13
+- Author role: ideator
+- Status: proposed
+- Axis: time (iterations per CPU-second), judged on quality at a fixed CPU budget
+- Change class: B. It is not output-identical with the released weights, because of the pooling index in `simple_normalized_aggregation` (docs/results/inference-speed.md, finding 1).
+- Layer: core. It changes which part of the search history the move network is given, and uses no problem terms.
+- Source: backlog item B1 in docs/ideas/memory-reduction.md. Prior art: the 1000-instance A/B in docs/results/inference-speed.md (2,000 solves per arm at 1,000 iterations), where it was non-inferior on gap (-0.049 pp, 95 % CI [-0.112, +0.013]) and 0.48 pp better at equal wall time. A harness control with the same behaviour exists as `ar-ctl-active-basin`; this card is the clean, flag-gated version, measured under the CPU-time budget.
+
+## Measurement behind it
+
+Twelve bundled instances, 4x the T1 budget, seed 1, `main` at 63300dcf, gap against my own 60 s HGS run on the same instance:
+
+- At T1 budgets the move network is 88 % to 92 % of loop CPU time. Heuristics are 1 %, solution embedding 2 %, and the jump 4 % to 7 %.
+- Time per move grows linearly with the number of stored solutions K: 3 to 18 ms + 0.6 ms (N=50) to 1.35 ms (N=100) per stored solution.
+- Up to the T1 budget, K averages 49 while the active basin averages 16 solutions. Predictions for all other basins are thrown away (`node_predictions[:local_area] = 0`). From the fit, feeding the active basin only gives about 2.5x to 2.8x more moves per CPU-second. That is less than the 5.4x measured at 1,000 iterations, because the history is still short at T1.
+- Search-budget curve, mean over the 12 instances: gap 4.48 % at T, 3.35 % at 2T and 2.72 % at 4T. A 2.5x throughput gain is therefore worth at most about 1.2 pp at T1, before any change in decision quality.
+
+## Mechanism
+
+Give the move network only the active basin, the one block whose predictions are used, so each move costs about a third of the CPU time and about 2.5x more moves fit in the budget.
+
+## Prediction
+
+- Metric: `gap`, T1 then T2 on dev1.
+- Direction and size: mean gap better by about 1.0 pp at T1 (range 0.5 to 1.3), smaller at T2 (0.4 to 0.8 pp), because the 2T to 4T part of the curve is flatter.
+- Primal integral: better.
+- Refuted if the T1 improvement is under 0.3 pp, or if the T2 difference is 0 or worse. Either result would mean that the decision-quality loss from the pooling change eats the throughput gain under CPU budgets, which the 1,000-iteration A/B did not show.
+
+## Risks to other axes
+
+- Quality per decision: the network's scores for the active basin change, because the pooling mixes rows across basins. Past evidence says this is neutral (sd of the paired difference equals seed-to-seed sd).
+- None on memory, which goes down. None on the jump, which is unchanged.
+
+## Smallest version
+
+- In `HyperHeuristic.predictMove`, when the option is on, call `self.history.sample(1)` instead of `self.history.sample()` and set `local_area = 0`.
+- Every later use is `predictedNode - local_area` and edges filtered by `>= local_area`, so the rest of the loop is unchanged.
+- Add a unit check that, with the option on, the selected (node, move) indexes into the active basin.
+
+## Files touched
+
+- `HyperHeuristic.py`: the attribute `self.moveInputActiveOnly = False` and two lines in `predictMove`.
+- `solve.py`: on the candidate branch, set `alg.moveInputActiveOnly = True`.
+
+## How it is switched on
+
+The attribute defaults to off, and the candidate's `solve.py` turns it on.
+
+## Keep rule (fixed before the run)
+
+Design section 7.6, metric `gap`, minimum effect 0.15 pp, margin 0.15 pp on `pi`. Card 0001 adds chains to the history, so the two interact. If both are kept, the combination check of design section 4 applies.
