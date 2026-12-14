@@ -17,8 +17,12 @@ import torch as th
 from problems.base import ProblemAdapter
 from problems.jssp.instance import JSSPInstance, generate_taillard, read_taillard, read_orlib
 from problems.jssp.schedule import Schedule
-from problems.jssp.moves import MOVES, n1_candidates
-from problems.jssp.adapter import JSSPAdapter, JSSPKickModule
+from problems.jssp.moves import MOVES, MOVE_NAMES, n1_candidates
+
+# Moves that never return a worse makespan
+MONOTONE = {"n7_descent", "n5_tabu_short", "n7_tabu_long", "n4_descent", "bottleneck"}
+from problems.jssp.adapter import JSSPAdapter
+from problems.jssp.jump import JSSPKickModule
 
 # ft06 (Fisher and Thompson 1963), optimum 55, in OR-Library format
 FT06 = """6 6
@@ -63,6 +67,22 @@ def check_instances() :
     return ft06
 
 
+def check_dataset() :
+    # Every bundled instance reads, and its lower bound is consistent with the best known value
+    import json
+    count = 0
+    for name in ("taillard", "classic") :
+        folder = os.path.join(REPO, "dataset", "jssp", name)
+        with open(os.path.join(folder, "BestObj.json")) as f : best = json.load(f)
+        for (key, entry) in best.items() :
+            inst = read_orlib(os.path.join(folder, key + ".txt"))
+            assert (inst.n, inst.m) == (entry["jobs"], entry["machines"])
+            assert entry["lower"] is not None and inst.lower_bound <= entry["lower"]
+            assert entry["cost"] is None or entry["lower"] <= entry["cost"]
+            count += 1
+    assert count == 162
+
+
 def check_moves(seed : int, n : int, m : int) :
     # Every move keeps the schedule acyclic, never worsens a descent, and the
     # makespan agrees with a direct simulation
@@ -70,12 +90,12 @@ def check_moves(seed : int, n : int, m : int) :
     adapter = JSSPAdapter(inst) ; rng = random.Random(seed)
     sol = adapter.new_solution(rng) ; adapter.initial_solution(sol)
     assert brute_force_makespan(inst, sol.sequence) == sol.makespan
-    for step in range(12) :
+    for step in range(2 * adapter.n_moves) :
         move_id = step % adapter.n_moves ; before = sol.makespan
         adapter.apply_move(move_id, sol)
         assert adapter.is_feasible(sol)
         assert brute_force_makespan(inst, sol.sequence) == sol.makespan
-        if MOVES[move_id].__name__.endswith("descent") : assert sol.makespan <= before
+        if MOVE_NAMES[move_id] in MONOTONE : assert sol.makespan <= before
         assert sol.makespan >= inst.lower_bound
 
 
@@ -117,7 +137,8 @@ def run_core(instance : JSSPInstance, iterations : int = 60) :
 
 if __name__ == "__main__" :
     ft06 = check_instances()
-    for (seed, n, m) in ((0, 6, 6), (1, 10, 5), (2, 8, 8)) :
+    check_dataset()
+    for (seed, n, m) in [(s, 3 + s % 9, 2 + (s * 7) % 9) for s in range(24)] :
         check_moves(seed, n, m)
     check_adapter(ft06)
     print("jssp adapter: ok")

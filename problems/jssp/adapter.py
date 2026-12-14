@@ -1,5 +1,5 @@
-"""Job shop adapter and a trivial jump module, for running the core on a
-non-routing problem (E2 in docs/ideas/jssp-integration-design.md).
+"""Job shop adapter, for running the core on a non-routing problem (E2 in
+docs/ideas/jssp-integration-design.md). The jump is in problems/jssp/jump.py.
 
 Elements are operations (n * m per solution). The stored code is the machine
 sequences, flattened. Features follow section 4.2 of the design, in a reduced
@@ -11,10 +11,10 @@ import typing
 import numpy as np
 
 from datastructures import Sample
-from problems.base import ProblemAdapter, ProblemModule
+from problems.base import ProblemAdapter
 from problems.jssp.instance import JSSPInstance
 from problems.jssp.schedule import Schedule, giffler_thompson_mwkr
-from problems.jssp.moves import MOVES, n1_candidates
+from problems.jssp.moves import MOVES
 
 
 class JSSPAdapter(ProblemAdapter) :
@@ -129,20 +129,3 @@ class JSSPAdapter(ProblemAdapter) :
         if not solution.evaluate() :
             raise ValueError("stored code decodes to a cyclic schedule")
         return solution
-
-
-class JSSPKickModule(ProblemModule) :
-    """Level-zero placeholder jump: perturb the best solution with random critical
-    swaps, then descend. The SLIM and L2D proposers of section 5 replace it."""
-
-    def __init__(self, adapter : JSSPAdapter, swaps : int = 12) -> None :
-        self.adapter = adapter ; self.swaps = swaps
-
-    def jump(self, history, best_code, iteration : int, n_jumps : int, rng) :
-        sol = self.adapter.decode(best_code, self.adapter.new_solution())
-        for _ in range(self.swaps) :
-            pairs = n1_candidates(sol.critical_blocks())
-            if not pairs : break
-            (machine, rank) = pairs[rng.randrange(len(pairs))]
-            sol.swap(machine, rank)
-        return (sol, "jump")
