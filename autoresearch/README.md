@@ -18,7 +18,7 @@ equivalence mode, the portability check and proxy training.
 | `harness/stats.py` | Gap, primal integral, stratified bootstrap interval, Wilcoxon signed-rank |
 | `harness/batch.py` | Runs arms over a set at a tier, compares paired, decides, appends to the ledger. Each arm runs from a read-only `git archive` export of its commit without `dataset/`; added lines with solver calls, forks or outside reads are listed as audit flags |
 
-Everything under `autoresearch/`, `dataset/` and the model checkpoints is protected: a
+Everything under `autoresearch/`, `dataset/`, the model checkpoints and `problems/*/weights/` is protected: a
 candidate whose diff against the baseline commit touches them is refused.
 
 ## Commands

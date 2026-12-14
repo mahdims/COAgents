@@ -58,6 +58,11 @@ class CheckerTest(unittest.TestCase):
         assert decide(1.29, 0.30).startswith("keep")
         assert decide(1.31, 0.30).startswith("reject: peak memory")
 
+    def test_protected_weights(self):
+        from autoresearch.harness import batch
+        self.assertTrue(batch.PROTECTED_RE.match("problems/jssp/weights/move.pt"))
+        self.assertFalse(batch.PROTECTED_RE.match("problems/jssp/adapter.py"))
+
     def test_simplicity_rule(self):
         from autoresearch.harness import batch
         arm = {"failures": 0, "violations": 0}
