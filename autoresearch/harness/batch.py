@@ -270,18 +270,27 @@ def main():
                         {n: arms[n].get("audit_flags", []) for n in names}, trades)
     for n, c in summary["comparisons"].items():
         c["idea"] = ideas.get(n)
-        if a.diagnostic:
-            c["decision"] = "diagnostic (not counted)"
     for n in names:
-        nondet = [d["item"][:8] for d in dups if d["arm"] == n + "#dup" and not same_path(d, results, n)]
+        # Only pairs where both runs finished cleanly; failures are reported on their own.
+        ok_items = {r["item"] for r in results if r["arm"] == n and r["ok"]}
+        checks = {d["item"][:8]: same_path(d, results, n) for d in dups
+                  if d["arm"] == n + "#dup" and d["ok"] and d["item"] in ok_items}
+        nondet = [i for i, v in checks.items() if v is False]
+        unchecked = [i for i, v in checks.items() if v is None]
         summary["arms"][n]["nondeterministic_items"] = nondet
-        if nondet:
+        summary["arms"][n]["unchecked_items"] = unchecked
+        why = (f"is not repeatable with a fixed seed ({len(nondet)} items)" if nondet else
+               f"writes no trace.jsonl, so repeatability cannot be checked ({len(unchecked)} items)" if unchecked else None)
+        if why:
             targets = summary["comparisons"].values() if n == names[0] else [summary["comparisons"][n]]
             for c in targets:
-                c["decision"] = f"reject: arm {n} is not repeatable with a fixed seed ({len(nondet)} items)"
+                c["decision"] = f"reject: arm {n} {why}"
     if moved:
         for c in summary["comparisons"].values():
             c["decision"] = f"void: checkout moved during the run ({', '.join(moved)})"
+    if a.diagnostic:
+        for c in summary["comparisons"].values():
+            c["decision"] = "diagnostic, not counted: " + c["decision"]
     with open(raw_path, "rb") as f:
         raw_sha = hashlib.sha256(f.read()).hexdigest()
     ledger = {"run_id": run_id, "time": datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z",
@@ -302,21 +311,14 @@ def main():
 
 
 def same_path(dup, results, arm):
-    """True if the two runs agree at every improvement step both observed. Uses the
-    solver's improvement counter "n" when present (polling can skip writes); without
-    it, falls back to comparing the observed cost sequences as prefixes."""
+    """True if the two runs agree at every improvement both made, from the solver's own
+    trace.jsonl. None if there is no trace to compare: the incumbents the harness polls
+    can skip improvements, so comparing them gave false alarms (and missed real ones)."""
     orig = next(r for r in results if r["arm"] == arm and r["item"] == dup["item"] and r["rep"] == dup["rep"])
-    if orig.get("trace") and dup.get("trace"):   # full sequences written by the solver
-        k = min(len(orig["trace"]), len(dup["trace"]))
-        return orig["trace"][:k] == dup["trace"][:k]
-    if all(p.get("n") is not None for p in orig["curve"] + dup["curve"]):
-        x = {p["n"]: round(p["cost"], 6) for p in orig["curve"]}
-        y = {p["n"]: round(p["cost"], 6) for p in dup["curve"]}
-        return all(x[k] == y[k] for k in set(x) & set(y))
-    x = [round(p["cost"], 6) for p in orig["curve"]]
-    y = [round(p["cost"], 6) for p in dup["curve"]]
-    k = min(len(x), len(y))
-    return x[:k] == y[:k]
+    if not (orig.get("trace") and dup.get("trace")):
+        return None
+    k = min(len(orig["trace"]), len(dup["trace"]))
+    return orig["trace"][:k] == dup["trace"][:k]
 
 
 def per_item(results, names, metric, ok_only=True):
@@ -461,6 +463,8 @@ def report(ledger, results, split, names):
                   f"  gap at T/4 {_f(a['gap_at_quarter_pp'])}  T/2 {_f(a['gap_at_half_pp'])}")
         if a.get("nondeterministic_items"):
             print(f"      NOT REPEATABLE with a fixed seed on: {a['nondeterministic_items']}")
+        if a.get("unchecked_items"):
+            print(f"      repeatability not checkable (no trace.jsonl) on: {a['unchecked_items']}")
     for n, c in s["comparisons"].items():
         print(f"  {n} - {names[0]} (negative = better)" + (f", idea {c['idea']}" if c.get("idea") else "") + ":")
         for met in ("gap", "pi"):
