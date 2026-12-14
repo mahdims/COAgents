@@ -73,10 +73,10 @@ class Controller :
         self.reward[move] += max(gain, 0.) / max(seconds, 1e-4)
 
 
-def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_kind : str = "kick") -> dict :
+def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_kind : str = "kick", slim_k : int = 16) -> dict :
     inst = read_orlib(instance_path)
     adapter = JSSPAdapter(inst) ; rng = random.Random(seed)
-    jump = JSSPKickModule(adapter) if jump_kind == "kick" else SLIMJumpModule(adapter)
+    jump = JSSPKickModule(adapter) if jump_kind == "kick" else SLIMJumpModule(adapter, k=slim_k)
     ctrl = Controller(kind, adapter.n_moves, rng)
     start = adapter.new_solution(rng) ; adapter.initial_solution(start)
     basin = [start] ; best = start.copy() ; since_best = 0
@@ -97,7 +97,7 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
         else :
             since_best += 1
     assert adapter.is_feasible(best)
-    return {"instance" : os.path.basename(instance_path)[:-4], "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind,
+    return {"instance" : os.path.basename(instance_path)[:-4], "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind if jump_kind == "kick" else f"slim{slim_k}",
             "start" : start.makespan, "best" : best.makespan, "steps" : steps, "jumps" : jumps,
             "calls" : calls.tolist(), "cpu" : cpu.round(3).tolist(), "trace" : trace}
 
@@ -113,15 +113,16 @@ def cmd_run(a) -> None :
         with open(a.out) as f :
             previous = [json.loads(line) for line in f]
         budgets = {(r["seconds"], r.get("jump", "kick")) for r in previous}
-        if budgets and budgets != {(a.seconds, a.jump)} :
-            sys.exit(f"{a.out} holds runs with (budget, jump) {sorted(budgets)}, not {(a.seconds, a.jump)}: use another output file")
+        label = a.jump if a.jump == "kick" else f"slim{a.slim_k}"
+        if budgets and budgets != {(a.seconds, label)} :
+            sys.exit(f"{a.out} holds runs with (budget, jump) {sorted(budgets)}, not {(a.seconds, label)}: use another output file")
         done = {(r["instance"], r["controller"], r["seed"]) for r in previous}
     for name in a.instances :
         path = os.path.join(REPO, "dataset", "jssp", a.set, name + ".txt")
         for seed in a.seeds :
             for kind in kinds :
                 if (name, kind, seed) in done : continue
-                r = run_one(path, kind, seed, a.seconds, a.jump)
+                r = run_one(path, kind, seed, a.seconds, a.jump, a.slim_k)
                 with open(a.out, "a") as f : f.write(json.dumps(r) + "\n")
                 print(f"{name} {kind:10s} seed {seed}: {r['start']} -> {r['best']} ({r['steps']} steps, {r['jumps']} jumps)", flush=True)
 
@@ -160,6 +161,7 @@ if __name__ == "__main__" :
     r.add_argument("--controllers", nargs="*") ; r.add_argument("--seeds", nargs="+", type=int, default=[0])
     r.add_argument("--seconds", type=float, default=10.) ; r.add_argument("--out", required=True)
     r.add_argument("--jump", choices=("kick", "slim"), default="kick")
+    r.add_argument("--slim-k", type=int, default=16, help="proposals per SLIM jump")
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+")
     a = p.parse_args()
     cmd_run(a) if a.cmd == "run" else cmd_report(a)

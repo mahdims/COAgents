@@ -54,12 +54,29 @@ Same runs with random move choice, but the jump is the frozen SLIM network inste
 
 The SLIM jump costs CPU: about 0.1 to 0.4 s per jump, so runs make about 870 move calls and 68 jumps against 1,584 calls and 126 jumps with the kick. On 20x20 it pays off (0.7 points lower gap, better in 7 of 10 runs). On 15x15 it is even or worse. Ten runs per size are too few to call either difference firm. Taken together, the SLIM jump is worth keeping as the default for larger instances, and the larger Taillard sizes should be checked next.
 
+### Larger instances, and a cheaper SLIM jump
+
+The same comparison on 30x15 (ta31–ta35) and 30x20 (ta41–ta45) with 20 CPU s per run, plus a SLIM jump with 4 proposals instead of 16 (`--slim-k 4`) on every size. Each cell is the mean gap to best known (%) over 5 or 10 instances and 2 seeds, random move choice:
+
+| set | kick | SLIM, 16 | SLIM, 4 | SLIM 4 against kick: better / tied / worse | jumps per run: kick / SLIM 16 / SLIM 4 |
+|---|---|---|---|---|---|
+| ta01–ta10 (15x15, 10 s) | 1.45 | 1.56 | 1.50 | 8 / 2 / 10 | 141 / 79 / 112 |
+| ta21–ta25 (20x20, 10 s) | 3.75 | 3.06 | 3.06 | 7 / 1 / 2 | 97 / 47 / 75 |
+| ta31–ta35 (30x15, 20 s) | 2.80 | 3.06 | 2.77 | 4 / 1 / 5 | 291 / 58 / 122 |
+| ta41–ta45 (30x20, 20 s) | 3.86 | 5.66 | 4.61 | 4 / 0 / 6 | 247 / 45 / 96 |
+
+On 30x20, 16 SLIM proposals per jump use most of the budget: 45 jumps and about 700 move calls per run, against about 3,350 calls with the kick. That run is worse than the kick in all 10 cases. Four proposals recover most of the loss. The gain on 20x20 holds with 4 proposals, but it does not extend to the 30-job sets.
+
+Conclusion for now: the kick stays the default jump. Neither SLIM setting is better than the kick on every size. The 20x20 result may be specific to ta21–ta25, where the kick does unusually badly. The loop jumps very often (every 12 steps without improvement), which favours a cheap jump. A frozen generator would pay off with fewer, better-placed jumps, which is the core's decision and part of E3, not of the jump module.
+
+L2D as a second proposer is deferred. Its greedy schedules are further from optimal than SLIM's, about 20 to 30 % on Taillard by its paper, and SLIM already shows that proposal quality is not what limits the jump here.
+
 Note on instance files: the Taillard files in the SLIM repository differ from JSPLIB's (and Taillard's originals) in 4 to 8 processing times on each of ta01–ta10, all off by one (for example 56 instead of 57). This repository uses JSPLIB's files. SLIM's published results on ta01–ta10 are for its own files.
 
 ## Not covered
 
 - Larger instances (30x20 and up), longer budgets, more seeds. The machine was heavily loaded during these runs; CPU-time budgets keep that from changing the results much, but wall-clock times are not comparable.
-- The L2D proposer (design section 5).
+- The L2D proposer (design section 5): deferred, see above.
 - DMU instances: JSPLIB does not include them.
 
 ## Reproduce
