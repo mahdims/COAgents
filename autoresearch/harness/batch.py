@@ -7,6 +7,7 @@ the ledger. The only command a research agent uses to get numbers.
 
 Arm specs: coagents:<checkout>  (runs <checkout>/solve.py with the harness's Python)
            hgs | alns           (baselines from the harness's own checkout)
+           append @<salt> to give an arm its own seeds (A/A calibration only)
 The first arm is the baseline of the paired comparison. Candidate checkouts must be
 clean (committed) and must not touch protected paths.
 
@@ -119,7 +120,9 @@ def main():
     base_commit = None
     for spec in a.arm:   # protected paths are checked against the first (baseline) arm's commit
         name, _, s = spec.partition("=")
+        s, _, arm_salt = s.partition("@")
         arms[name] = arm_info(s, base_commit)
+        arms[name]["salt"] = arm_salt
         if base_commit is None and arms[name]["kind"] == "coagents":
             base_commit = arms[name]["commit"]
     for name, info in arms.items():
@@ -140,8 +143,8 @@ def main():
     for it in items:
         budget = tier["budget"][it["n"]]
         for rep in range(tier["seeds"]):
-            seed = derive_seed(a.set, it["id"], rep, a.salt)
             for name in names:
+                seed = derive_seed(a.set, it["id"], rep, a.salt + arms[name]["salt"])
                 jobs.append((it, rep, seed, name, budget))
 
     t_start = time.time()
