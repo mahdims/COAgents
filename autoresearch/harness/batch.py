@@ -6,10 +6,17 @@ the ledger. The only command a research agent uses to get numbers.
         --idea 0001 --metric gap
 
 Arm specs: coagents:<checkout>  (runs <checkout>/solve.py with the harness's Python)
+           coagents:<checkout>?name=value,name=value   (solver options, passed as --opt)
            hgs | alns           (baselines from the harness's own checkout)
            append @<salt> to give an arm its own seeds (A/A calibration only)
 The first arm is the baseline of the paired comparison. Candidate checkouts must be
 clean (committed) and must not touch protected paths.
+
+--idea 0004 applies to every candidate arm; --idea cand:0004 to one arm (repeatable).
+--trade cand:memory=30 declares, before the run, that the idea accepts up to 30 % more
+peak memory (the idea card must say so); otherwise the memory margin is 5 %.
+--diagnostic runs on a dev set only, writes to diagnostics.jsonl instead of the ledger,
+decides nothing and does not count against an idea's retry limit.
 
 What is printed depends on the set's split: per instance for dev, per stratum and the
 decision only for holdout.
@@ -31,10 +38,11 @@ import uuid
 from autoresearch.harness import run as runmod, sets, stats
 
 HARNESS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RULE_VERSION = "mac-0.1"
+RULE_VERSION = "mac-0.2"
 PROTECTED = ("autoresearch/", "dataset/", "model/cvrp/", "model/vrptw/")
 MIN_EFFECT_PP = 0.15
 MARGIN_PP = 0.15
+MEMORY_MARGIN = 0.05   # non-inferiority on mean peak memory, unless a trade is declared
 RETRY_LIMIT = 3
 # Lines a candidate adds that need a human look before any keep: full solver calls,
 # extra processes, file or network access outside the working directory. Easy to evade
@@ -56,6 +64,16 @@ TIERS = {
 
 def git(path, *args):
     return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True).stdout.strip()
+
+
+def parse_opts(text):
+    opts = []
+    for kv in filter(None, text.split(",")):
+        k, eq, v = kv.partition("=")
+        if not eq or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
+            raise SystemExit(f"bad solver option {kv!r}; use name=value")
+        opts.append(f"{k}={v}")
+    return opts
 
 
 def arm_info(spec: str, base_commit: str = None):
@@ -102,8 +120,9 @@ def make_cmd(info, problem):
         script = os.path.join(info["run_path"], "solve.py")
     else:
         script = os.path.join(HARNESS, "autoresearch", "harness", "baselines", f"{info['kind']}.py")
+    extra = [x for o in info.get("opts", []) for x in ("--opt", o)]
     return lambda f, o, s, b: [py, script, "--instance", f, "--type", problem, "--seed", str(s), "--out", o,
-                               "--time-limit", str(b)]
+                               "--time-limit", str(b)] + extra
 
 
 def derive_seed(set_id, item, rep, salt):
@@ -119,7 +138,7 @@ def ledger_attempts(root, idea, tier):
         for line in f:
             r = json.loads(line)
             # Every run of the idea at the tier counts, whatever its arms are called.
-            if r.get("idea") == idea and r.get("tier") == tier:
+            if r.get("tier") == tier and (r.get("idea") == idea or idea in (r.get("ideas") or {}).values()):
                 n += 1
     return n
 
@@ -130,7 +149,9 @@ def main():
     ap.add_argument("--set", required=True)
     ap.add_argument("--tier", required=True, choices=list(TIERS))
     ap.add_argument("--arm", action="append", required=True, help="name=spec; first is the baseline")
-    ap.add_argument("--idea", default="")
+    ap.add_argument("--idea", action="append", default=[], help="id, or arm:id; repeatable")
+    ap.add_argument("--trade", action="append", default=[], help="arm:memory=PCT, declared in the idea card")
+    ap.add_argument("--diagnostic", action="store_true", help="dev only; separate log, decides nothing")
     ap.add_argument("--metric", default="gap", choices=["gap", "pi"], help="declared target metric")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--salt", default="0", help="seed salt; the auditor's re-run uses another")
@@ -150,14 +171,18 @@ def main():
         raise SystemExit("holdout sets are only run at T3mac")
     if split == "dev" and a.tier == "T3mac":
         raise SystemExit("T3mac decisions need a holdout set")
+    if a.diagnostic and split != "dev":
+        raise SystemExit("diagnostic runs use dev sets only")
 
     arms = {}
     base_commit = None
     for spec in a.arm:   # protected paths are checked against the first (baseline) arm's commit
         name, _, s = spec.partition("=")
         s, _, arm_salt = s.partition("@")
+        s, _, opt_text = s.partition("?")
         arms[name] = arm_info(s, base_commit)
         arms[name]["salt"] = arm_salt
+        arms[name]["opts"] = parse_opts(opt_text)
         if base_commit is None and arms[name]["kind"] == "coagents":
             base_commit = arms[name]["commit"]
     for name, info in arms.items():
@@ -169,6 +194,21 @@ def main():
         if info["kind"] == "coagents":
             info["run_path"] = export(info, a.root)
     names = list(arms)
+    ideas = {}
+    for x in a.idea:
+        arm, sep, iid = x.rpartition(":")
+        targets = [arm] if sep else names[1:]
+        for t in targets:
+            if t not in arms or t == names[0]:
+                raise SystemExit(f"--idea {x}: no candidate arm {t}")
+            ideas[t] = iid
+    trades = {}
+    for x in a.trade:
+        arm, _, kv = x.partition(":")
+        k, _, v = kv.partition("=")
+        if arm not in arms or k != "memory":
+            raise SystemExit(f"--trade {x}: use arm:memory=PCT")
+        trades[arm] = float(v) / 100
     if a.tier == "T0":   # repeat every solver arm with the same seeds to catch nondeterminism
         for n in list(names):
             if arms[n]["kind"] == "coagents":
@@ -176,10 +216,11 @@ def main():
         names_run = list(arms)
     else:
         names_run = names
-    if tier["decides"] and a.idea:
-        k = ledger_attempts(a.root, a.idea, a.tier)
-        if k >= RETRY_LIMIT:
-            raise SystemExit(f"idea {a.idea} already used {k} {a.tier} runs (limit {RETRY_LIMIT})")
+    if tier["decides"]:
+        for iid in set(ideas.values()):
+            k = ledger_attempts(a.root, iid, a.tier)
+            if k >= RETRY_LIMIT:
+                raise SystemExit(f"idea {iid} already used {k} {a.tier} runs (limit {RETRY_LIMIT})")
 
     harness_commit = git(HARNESS, "rev-parse", "HEAD")
     run_id = datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
@@ -204,10 +245,12 @@ def main():
             r = fut.result()
             fin = r["final"]
             ok = bool(fin and fin["feasible"] and not r["violations"])
+            anytime = arms[name]["kind"] != "hgs"   # HGS reports its final solution only
             rec = {"item": it["id"], "stratum": it["stratum"], "rep": rep, "seed": seed, "arm": name,
                    "budget": budget, "ok": ok,
                    "gap": stats.gap_pp(fin["cost"], it["ref"]) if ok else None,
-                   "pi": stats.primal_integral_pp(r["curve"], it["ref"], budget),
+                   "pi": stats.primal_integral_pp(r["curve"], it["ref"], budget) if anytime else None,
+                   "progress": r.get("progress"),
                    **{k2: r[k2] for k2 in ("cpu", "wall", "peak_rss_mb", "max_threads", "max_procs", "n_writes",
                                            "n_infeasible_writes", "trace", "ended", "violations", "errors", "log_tail")},
                    "curve": r["curve"]}
@@ -224,21 +267,35 @@ def main():
     dups = [r for r in results if r["arm"].endswith("#dup")]
     results = [r for r in results if not r["arm"].endswith("#dup")]
     summary = summarise(results, items, names, a.metric, tier["decides"], a.tier,
-                        {n: arms[n].get("audit_flags", []) for n in names})
+                        {n: arms[n].get("audit_flags", []) for n in names}, trades)
+    for n, c in summary["comparisons"].items():
+        c["idea"] = ideas.get(n)
     for n in names:
-        nondet = [d["item"][:8] for d in dups if d["arm"] == n + "#dup" and not same_path(d, results, n)]
+        # Only pairs where both runs finished cleanly; failures are reported on their own.
+        ok_items = {r["item"] for r in results if r["arm"] == n and r["ok"]}
+        checks = {d["item"][:8]: same_path(d, results, n) for d in dups
+                  if d["arm"] == n + "#dup" and d["ok"] and d["item"] in ok_items}
+        nondet = [i for i, v in checks.items() if v is False]
+        unchecked = [i for i, v in checks.items() if v is None]
         summary["arms"][n]["nondeterministic_items"] = nondet
-        if nondet:
+        summary["arms"][n]["unchecked_items"] = unchecked
+        why = (f"is not repeatable with a fixed seed ({len(nondet)} items)" if nondet else
+               f"writes no trace.jsonl, so repeatability cannot be checked ({len(unchecked)} items)" if unchecked else None)
+        if why:
             targets = summary["comparisons"].values() if n == names[0] else [summary["comparisons"][n]]
             for c in targets:
-                c["decision"] = f"reject: arm {n} is not repeatable with a fixed seed ({len(nondet)} items)"
+                c["decision"] = f"reject: arm {n} {why}"
     if moved:
         for c in summary["comparisons"].values():
             c["decision"] = f"void: checkout moved during the run ({', '.join(moved)})"
+    if a.diagnostic:
+        for c in summary["comparisons"].values():
+            c["decision"] = "diagnostic, not counted: " + c["decision"]
     with open(raw_path, "rb") as f:
         raw_sha = hashlib.sha256(f.read()).hexdigest()
     ledger = {"run_id": run_id, "time": datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z",
-              "idea": a.idea, "tier": a.tier, "set": a.set, "split": split,
+              "idea": ",".join(sorted(set(ideas.values()))), "ideas": ideas, "trades": trades,
+              "diagnostic": a.diagnostic, "tier": a.tier, "set": a.set, "split": split,
               "manifest_sha": hashlib.sha256(open(os.path.join(a.root, "sets", a.set, "manifest.json"), "rb").read()).hexdigest(),
               "mode": a.mode, "budget": tier["budget"], "seeds_per_item": tier["seeds"], "salt": a.salt,
               "machine": f"{platform.system()}-{platform.machine()}-{os.cpu_count()}cpu", "workers": a.workers,
@@ -246,37 +303,36 @@ def main():
               "harness_dirty": bool(git(HARNESS, "status", "--porcelain", "--untracked-files=no")),
               "arms": {n: {k: v for k, v in arms[n].items() if k not in ("path", "run_path")} for n in names},
               "metric": a.metric, "rule_version": RULE_VERSION, "wall_s": round(time.time() - t_start, 1),
-              "attempt": ledger_attempts(a.root, a.idea, a.tier) + 1 if a.idea else None,
+              "attempt": {n: ledger_attempts(a.root, i, a.tier) + 1 for n, i in ideas.items()},
               "summary": summary, "raw": raw_path, "raw_sha256": raw_sha}
-    with open(os.path.join(a.root, "ledger.jsonl"), "a") as f:
+    with open(os.path.join(a.root, "diagnostics.jsonl" if a.diagnostic else "ledger.jsonl"), "a") as f:
         f.write(json.dumps(ledger) + "\n")
     report(ledger, results, split, names)
 
 
 def same_path(dup, results, arm):
-    """True if the two runs agree at every improvement step both observed. Uses the
-    solver's improvement counter "n" when present (polling can skip writes); without
-    it, falls back to comparing the observed cost sequences as prefixes."""
+    """True if the two runs agree at every improvement both made, from the solver's own
+    trace.jsonl. None if there is no trace to compare: the incumbents the harness polls
+    can skip improvements, so comparing them gave false alarms (and missed real ones)."""
     orig = next(r for r in results if r["arm"] == arm and r["item"] == dup["item"] and r["rep"] == dup["rep"])
-    if orig.get("trace") and dup.get("trace"):   # full sequences written by the solver
-        k = min(len(orig["trace"]), len(dup["trace"]))
-        return orig["trace"][:k] == dup["trace"][:k]
-    if all(p.get("n") is not None for p in orig["curve"] + dup["curve"]):
-        x = {p["n"]: round(p["cost"], 6) for p in orig["curve"]}
-        y = {p["n"]: round(p["cost"], 6) for p in dup["curve"]}
-        return all(x[k] == y[k] for k in set(x) & set(y))
-    x = [round(p["cost"], 6) for p in orig["curve"]]
-    y = [round(p["cost"], 6) for p in dup["curve"]]
-    k = min(len(x), len(y))
-    return x[:k] == y[:k]
+    if not (orig.get("trace") and dup.get("trace")):
+        return None
+    k = min(len(orig["trace"]), len(dup["trace"]))
+    return orig["trace"][:k] == dup["trace"][:k]
 
 
-def per_item(results, names, metric):
+def memory_allowance(trade=None):
+    """Largest allowed ratio of mean peak memory, candidate over baseline. A declared
+    trade is the whole allowance (memory=30 allows x1.30), not added to the margin."""
+    return 1 + (trade if trade is not None else MEMORY_MARGIN)
+
+
+def per_item(results, names, metric, ok_only=True):
     """{item: {arm: mean over reps of metric, or None if any run failed}}"""
     out = {}
     for r in results:
         d = out.setdefault(r["item"], {}).setdefault(r["arm"], [])
-        d.append(r[metric] if r["ok"] else None)
+        d.append(r[metric] if (r["ok"] or not ok_only) else None)
     agg = {}
     for item, by in out.items():
         agg[item] = {}
@@ -286,8 +342,24 @@ def per_item(results, names, metric):
     return agg
 
 
-def summarise(results, items, names, metric, decides, tier_name, audit=None):
+def gap_at(curve, ref, t):
+    """Gap of the best feasible incumbent known at clock time t, or None."""
+    best = None
+    for p in curve:
+        if p["t"] <= t and p["feasible"] and (best is None or p["cost"] < best):
+            best = p["cost"]
+    return None if best is None else stats.gap_pp(best, ref)
+
+
+def _median(v):
+    v = sorted(x for x in v if x is not None)
+    return None if not v else (v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2)
+
+
+def summarise(results, items, names, metric, decides, tier_name, audit=None, trades=None):
     audit = audit or {}
+    trades = trades or {}
+    refs = {it["id"]: it["ref"] for it in items}
     strata = {it["id"]: it["stratum"] for it in items}
     s = {"arms": {}, "comparisons": {}}
     for n in names:
@@ -296,7 +368,13 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None):
         s["arms"][n] = {"runs": len(rs), "failures": len(rs) - len(oks),
                         "mean_gap_pp": _mean([r["gap"] for r in oks]), "mean_pi_pp": _mean([r["pi"] for r in oks]),
                         "mean_peak_rss_mb": _mean([r["peak_rss_mb"] for r in rs]),
-                        "violations": sum(1 for r in rs if r["violations"])}
+                        "violations": sum(1 for r in rs if r["violations"]),
+                        # Diagnostics: printed for dev sets, never used in a decision.
+                        "iters_per_cpu_s": _mean([r["progress"]["iter"] / r["cpu"] for r in rs
+                                                  if r.get("progress") and r["cpu"] > 0]),
+                        "median_first_incumbent_s": _median([r["curve"][0]["t"] for r in rs if r["curve"]]),
+                        "gap_at_quarter_pp": _mean([gap_at(r["curve"], refs[r["item"]], r["budget"] / 4) for r in rs]),
+                        "gap_at_half_pp": _mean([gap_at(r["curve"], refs[r["item"]], r["budget"] / 2) for r in rs])}
         by_stratum = {}
         for r in oks:
             by_stratum.setdefault(r["stratum"], []).append(r["gap"])
@@ -319,6 +397,12 @@ def summarise(results, items, names, metric, decides, tier_name, audit=None):
                          "wins": sum(d < -1e-9 for d in diffs), "ties": sum(abs(d) <= 1e-9 for d in diffs),
                          "losses": sum(d > 1e-9 for d in diffs),
                          "by_stratum": {k: _mean(v) for k, v in sorted(st.items())}}
+        # Peak memory, paired by item: ratio of means, candidate over baseline.
+        mem = per_item(results, [base, n], "peak_rss_mb", ok_only=False)
+        mp = [(v[base], v[n]) for v in mem.values() if v[base] and v[n]]
+        if mp:
+            ratio = sum(y for _, y in mp) / sum(x for x, _ in mp)
+            comp["memory"] = {"ratio": ratio, "allowed": memory_allowance(trades.get(n))}
         if s["arms"][base]["failures"] or s["arms"][base]["violations"]:
             # Pairs with a failed baseline run would be dropped, and the candidate judged
             # on a subset it may have chosen; the comparison is void instead.
@@ -340,13 +424,19 @@ def decide(comp, arm, metric, decides, tier_name, flags=()):
         return "sanity ok"
     if tier_name == "T1":
         return "clear loss" if tgt["lo"] > 0 and tgt["mean"] > 0.5 else "no clear loss"
+    mem = comp.get("memory")
+    mem_over = mem and mem["ratio"] > mem["allowed"]
     if tier_name == "T2":
-        return "go on" if tgt["mean"] < 0 else "reject"
+        if tgt["mean"] >= 0:
+            return "reject"
+        return f"go on, but peak memory x{mem['ratio']:.2f} is over the margin" if mem_over else "go on"
     # T3mac keep rule
     if not (tgt["hi"] < 0 and tgt["mean"] <= -MIN_EFFECT_PP):
         return "inconclusive" if tgt["mean"] < 0 else "reject"
     if other and other["hi"] > MARGIN_PP:
         return "reject: other metric worse beyond margin"
+    if mem_over:
+        return f"reject: peak memory x{mem['ratio']:.2f}, over the allowed x{mem['allowed']:.2f} (declare a trade in the card)"
     st = tgt["by_stratum"]
     problems = {k.rstrip("0123456789") for k in st}
     if problems != {"cvrp", "vrptw"}:
@@ -374,16 +464,23 @@ def report(ledger, results, split, names):
         print(f"  arm {n:6s} runs {a['runs']:4d} fail {a['failures']:3d} viol {a['violations']:3d} "
               f"gap {_f(a['mean_gap_pp'])} pp  PI {_f(a['mean_pi_pp'])} pp  rss {_f(a['mean_peak_rss_mb'])} MB")
         print(f"      gap by stratum: " + ", ".join(f"{k} {_f(v)}" for k, v in a["gap_by_stratum"].items()))
+        if split == "dev":
+            print(f"      iters/CPU-s {_f(a['iters_per_cpu_s'])}  first incumbent {_f(a['median_first_incumbent_s'])} s"
+                  f"  gap at T/4 {_f(a['gap_at_quarter_pp'])}  T/2 {_f(a['gap_at_half_pp'])}")
         if a.get("nondeterministic_items"):
             print(f"      NOT REPEATABLE with a fixed seed on: {a['nondeterministic_items']}")
+        if a.get("unchecked_items"):
+            print(f"      repeatability not checkable (no trace.jsonl) on: {a['unchecked_items']}")
     for n, c in s["comparisons"].items():
-        print(f"  {n} - {names[0]} (negative = better):")
+        print(f"  {n} - {names[0]} (negative = better)" + (f", idea {c['idea']}" if c.get("idea") else "") + ":")
         for met in ("gap", "pi"):
             x = c.get(met)
             if x:
                 print(f"    {met:3s} mean {x['mean']:+.3f} pp  95% CI [{x['lo']:+.3f}, {x['hi']:+.3f}]  "
                       f"W/T/L {x['wins']}/{x['ties']}/{x['losses']}  wilcoxon p {x['wilcoxon_p']:.3f}")
                 print("        by stratum: " + ", ".join(f"{k} {v:+.3f}" for k, v in x["by_stratum"].items()))
+        if c.get("memory"):
+            print(f"    peak memory x{c['memory']['ratio']:.2f} (allowed x{c['memory']['allowed']:.2f})")
         print(f"    decision: {c['decision']}")
         if ledger["arms"][n].get("audit_flags"):
             print(f"    audit flags in the diff: {ledger['arms'][n]['audit_flags']}")

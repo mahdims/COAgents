@@ -34,6 +34,26 @@ $PY -m autoresearch.harness.batch --root $D --set dev1 --tier T1 \
     --idea 0001 --metric gap
 ```
 
+- Solver options: `coagents:<checkout>?moveInputActiveOnly=true` passes
+  `--opt moveInputActiveOnly=true` to `solve.py`, which sets that existing solver
+  attribute (values parsed as JSON, else as strings). A new behaviour goes behind an
+  option that is off by default, so one commit can be run both ways.
+- Ideas: `--idea 0004` names every candidate arm, `--idea cand:0004` one arm. The retry
+  limit counts runs per idea id at a tier, whatever the arms are called.
+- Memory: the keep rule rejects a candidate whose mean peak memory over the baseline's
+  is above x1.05, unless `--trade cand:memory=30` was given and the idea card declares
+  that trade before the run; the trade is then the whole allowance (x1.30), not added
+  to the margin. T2 prints the ratio and warns. There is no time margin:
+  every arm gets the same budget.
+- `--diagnostic`: dev sets only; writes to `diagnostics.jsonl`, never to the ledger,
+  and counts against nothing. For profiling-style questions.
+- Dev output adds, per arm: iterations per CPU-second (from `progress.json`, which
+  `solve.py` writes every 0.5 s; self-reported, never used in a decision), median time
+  to first incumbent, and gap at T/4 and T/2. The primal integral is left out for HGS,
+  which only reports its final solution.
+- T0 needs the solver's `trace.jsonl`. An arm without one is rejected as not checkable.
+- Auditors get `docs/autoresearch/known-facts.md`, not the implementer's narrative.
+
 Tiers (Mac, CPU-time budget per instance):
 
 | Tier | Set | Budget N=50 / N=100 | Seeds | Decision |
@@ -41,7 +61,7 @@ Tiers (Mac, CPU-time budget per instance):
 | T0 | 4 dev instances (2 CVRP, 2 VRPTW, N=50) | 10 / 20 s | 1, every solver arm run twice | repeatability (full improvement trace) and sanity |
 | T1 | dev (24) | 10 / 20 s | 1 | flags a clear loss, never a keep |
 | T2 | dev (24) | 30 / 60 s | 2 | go on or reject |
-| T3mac | holdout (`hold2`, 100) | 30 / 60 s | 1 | keep rule of design 7.6 on gap and primal integral (time and memory margins not yet); needs both problems; prints aggregates only; three runs per idea |
+| T3mac | holdout (`hold2`, 100) | 30 / 60 s | 1 | keep rule of design 7.6 on gap and primal integral, plus the memory margin; needs both problems; prints aggregates only; three runs per idea |
 
 T3mac is a stand-in for the Fir validation tier and supports no claim: the holdout is
 drawn from bundled instances, and 100 instances resolve about 0.3 pp. Findings from the

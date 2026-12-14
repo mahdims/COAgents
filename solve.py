@@ -28,7 +28,33 @@ def parse_args():
     p.add_argument("--time-limit", type=float, default=None, help="budget in seconds; enforced by the caller")
     p.add_argument("--device", default=-1, type=int, help="-1 for CPU, otherwise a GPU id")
     p.add_argument("--threads", default=1, type=int)
+    p.add_argument("--opt", action="append", default=[], metavar="NAME=VALUE",
+                   help="set a solver attribute before solving (the attribute must exist)")
     return p.parse_args()
+
+
+def _value(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def report_progress(out_dir, alg, every=0.5):
+    """Background thread: write the iteration counter to <out>/progress.json, so the
+    harness can report iterations per CPU-second. Reads one integer; no random draws."""
+    import threading
+    import time
+
+    def loop():
+        tmp = os.path.join(out_dir, ".progress.tmp")
+        while True:
+            time.sleep(every)
+            with open(tmp, "w") as f:
+                json.dump({"iter": int(getattr(alg, "iter", 0))}, f)
+            os.replace(tmp, os.path.join(out_dir, "progress.json"))
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 _N_WRITES = [0]
@@ -95,6 +121,12 @@ def main():
     alg.setIterLimit(sys.maxsize)
     alg.setSeed(args.seed)
     alg.setOutput(False)
+    for o in args.opt:
+        name, _, val = o.partition("=")
+        if not hasattr(alg, name):
+            raise SystemExit(f"--opt {name}: the solver has no such attribute")
+        setattr(alg, name, _value(val))
+    report_progress(args.out, alg)
     alg.solve(verbose=False)
 
 
