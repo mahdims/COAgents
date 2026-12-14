@@ -89,19 +89,19 @@ def best_move(adapter, node, rng : random.Random) :
     CPU of the others). Each move gets its own random stream, drawn up front."""
     seeds = [rng.getrandbits(32) for _ in range(adapter.n_moves)] ; results = []
     for move in range(adapter.n_moves) :
-        sol = node.copy() ; adapter._rng = random.Random(seeds[move])
+        sol = node.copy() ; adapter.set_rng(sol, random.Random(seeds[move]))
         t = time.process_time() ; adapter.apply_move(move, sol) ; dt = time.process_time() - t
         results.append((sol.makespan, rng.random(), move, sol, dt))
-    adapter._rng = rng
+    adapter.set_rng(node, rng)
     (_, _, move, sol, dt) = min(results, key=lambda r : r[:2])
     return (move, sol, dt, sum(r[4] for r in results) - dt)
 
 
-def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_kind : str = "kick") -> dict :
+def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_kind : str = "kick", slim_k : int = 16) -> dict :
     gen = corpus.parse_name(instance_path)
     inst = generate_taillard(*gen) if gen else read_orlib(instance_path)
     adapter = JSSPAdapter(inst) ; rng = random.Random(seed)
-    jump = JSSPKickModule(adapter) if jump_kind == "kick" else SLIMJumpModule(adapter)
+    jump = JSSPKickModule(adapter) if jump_kind == "kick" else SLIMJumpModule(adapter, k=slim_k)
     ctrl = Controller(kind, adapter.n_moves, rng)
     start = adapter.new_solution(rng) ; adapter.initial_solution(start)
     basin = [start] ; best = start.copy() ; since_best = 0
@@ -122,12 +122,12 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
         ctrl.update(move, (node.makespan - sol.makespan) / node.makespan, dt)
         basin.append(sol)
         if sol.makespan < best.makespan :
-            best = sol.copy() ; since_best = 0 ; trace.append((time.process_time() - t0, best.makespan))
+            best = sol.copy() ; since_best = 0 ; trace.append((time.process_time() - t0 - uncharged, best.makespan))
         else :
             since_best += 1
     assert adapter.is_feasible(best)
-    seconds_used = time.process_time() - t0
-    return {"instance" : inst.name if gen else os.path.basename(instance_path)[:-4], "lower" : inst.lower_bound, "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind,
+    seconds_used = time.process_time() - t0   # all CPU, including what oracle-free does not charge
+    return {"instance" : inst.name if gen else os.path.basename(instance_path)[:-4], "lower" : inst.lower_bound, "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind if jump_kind == "kick" else f"slim{slim_k}",
             "start" : start.makespan, "best" : best.makespan, "steps" : steps, "jumps" : jumps,
             "calls" : calls.tolist(), "cpu" : cpu.round(3).tolist(), "trace" : trace, "cpu_total" : round(seconds_used, 3)}
 
@@ -143,8 +143,9 @@ def cmd_run(a) -> None :
         with open(a.out) as f :
             previous = [json.loads(line) for line in f]
         budgets = {(r["seconds"], r.get("jump", "kick")) for r in previous}
-        if budgets and budgets != {(a.seconds, a.jump)} :
-            sys.exit(f"{a.out} holds runs with (budget, jump) {sorted(budgets)}, not {(a.seconds, a.jump)}: use another output file")
+        label = a.jump if a.jump == "kick" else f"slim{a.slim_k}"
+        if budgets and budgets != {(a.seconds, label)} :
+            sys.exit(f"{a.out} holds runs with (budget, jump) {sorted(budgets)}, not {(a.seconds, label)}: use another output file")
         done = {(r["instance"], r["controller"], r["seed"]) for r in previous}
     names = a.instances or [] 
     for size in a.generated or [] :
@@ -156,7 +157,7 @@ def cmd_run(a) -> None :
         for seed in a.seeds :
             for kind in kinds :
                 if (name, kind, seed) in done : continue
-                r = run_one(path, kind, seed, a.seconds, a.jump)
+                r = run_one(path, kind, seed, a.seconds, a.jump, a.slim_k)
                 with open(a.out, "a") as f : f.write(json.dumps(r) + "\n")
                 print(f"{name} {kind:10s} seed {seed}: {r['start']} -> {r['best']} ({r['steps']} steps, {r['jumps']} jumps)", flush=True)
 
@@ -202,6 +203,7 @@ if __name__ == "__main__" :
     r.add_argument("--controllers", nargs="*") ; r.add_argument("--seeds", nargs="+", type=int, default=[0])
     r.add_argument("--seconds", type=float, default=10.) ; r.add_argument("--out", required=True)
     r.add_argument("--jump", choices=("kick", "slim"), default="kick")
+    r.add_argument("--slim-k", type=int, default=16, help="proposals per SLIM jump")
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+")
     a = p.parse_args()
     cmd_run(a) if a.cmd == "run" else cmd_report(a)
