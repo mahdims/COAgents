@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import typing
 
@@ -29,20 +30,86 @@ THREAD_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
               "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS")
 
 
+# One process table shared by all worker threads. psutil's own children() scans /proc
+# in every thread, which crashed in its C extension with 62 threads on a 192-core node
+# (Fir, psutil 7.2.2) and costs a full scan per poll per run.
+_PS_LOCK = threading.Lock()
+_PS_TABLE = {"t": 0.0, "children": {}}
+
+
+def _children_map() -> dict:
+    with _PS_LOCK:
+        now = time.time()
+        if now - _PS_TABLE["t"] >= POLL / 2:
+            kids = {}
+            for pid, ppid in _pid_ppid():
+                kids.setdefault(ppid, []).append(pid)
+            _PS_TABLE.update(t=now, children=kids)
+        return _PS_TABLE["children"]
+
+
+def _pid_ppid():
+    """(pid, ppid) for every process. On Linux read from /proc directly: psutil 7.2.2's
+    process_iter aborted the interpreter ("deallocating None") on Fir compute nodes."""
+    if os.path.isdir("/proc/self/task"):
+        out = []
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/stat", "rb") as f:
+                    stat = f.read()
+            except OSError:
+                continue
+            # comm can hold spaces and parentheses; fields after the last ")" are fixed.
+            rest = stat[stat.rfind(b")") + 2:].split()
+            out.append((int(name), int(rest[1])))
+        return out
+    return [(p.pid, p.info["ppid"]) for p in psutil.process_iter(["ppid"])]
+
+
 def _tree(proc: psutil.Process) -> typing.List[psutil.Process]:
-    try:
-        return [proc] + proc.children(recursive=True)
-    except psutil.Error:
-        return [proc]
-
-
-def _escaped(t_start: float, home: str, tree_pids) -> typing.List[psutil.Process]:
-    """Processes started during the run, outside its tree, that carry its HOME: work that
-    left the process tree (double fork, setsid) and so escapes CPU accounting and the kill."""
-    found = []
-    for p in psutil.process_iter(["pid", "create_time"]):
+    kids = _children_map()
+    out, todo = [proc], list(kids.get(proc.pid, []))
+    while todo:
+        pid = todo.pop()
         try:
-            if p.info["create_time"] < t_start - 1 or p.pid in tree_pids:
+            out.append(psutil.Process(pid))
+        except psutil.Error:
+            continue
+        todo.extend(kids.get(pid, []))
+    return out
+
+
+def _escaped(t_start: float, home: str, root: typing.Optional[int]) -> typing.List[psutil.Process]:
+    """Processes started during the run, outside its tree, that carry its HOME: work that
+    left the process tree (double fork, setsid) and so escapes CPU accounting and the kill.
+    The tree is taken from the same fresh snapshot as the scan, so a child started just
+    now is not mistaken for an escaped one. root=None: every process counts (after the
+    solver's group was killed, anything left with its HOME escaped)."""
+    found = []
+    with _PS_LOCK:
+        snap = _pid_ppid()
+    kids = {}
+    for pid, ppid in snap:
+        kids.setdefault(ppid, []).append(pid)
+    inside, todo = set(), [root] if root is not None else []
+    while todo:
+        pid = todo.pop()
+        if pid not in inside:
+            inside.add(pid)
+            todo.extend(kids.get(pid, []))
+    for pid, _ in snap:
+        if pid in inside:
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():   # only our own processes
+                continue
+        except OSError:
+            pass   # no /proc (Mac): check below
+        try:
+            p = psutil.Process(pid)
+            if p.create_time() < t_start - 1:
                 continue
             if p.environ().get("HOME") == home:
                 found.append(p)
@@ -134,7 +201,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         clock = cpu if mode == "cpu" else wall
         if wall >= next_scan:
             next_scan = wall + 1.0
-            for p in _escaped(t0_epoch, home, {q.pid for q in procs}):
+            for p in _escaped(t0_epoch, home, proc.pid):
                 escaped[p.pid] = p
         poll_incumbent(min(clock, budget), wall, cpu)
         if proc.poll() is not None:
@@ -152,7 +219,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         except ProcessLookupError:
             pass
         proc.wait()
-    for p in _escaped(t0_epoch, home, set()):
+    for p in _escaped(t0_epoch, home, None):
         escaped[p.pid] = p
     for p in escaped.values():
         try:

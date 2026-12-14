@@ -40,6 +40,8 @@ from autoresearch.harness import run as runmod, sets, stats
 HARNESS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RULE_VERSION = "mac-0.2"
 PROTECTED = ("autoresearch/", "dataset/", "model/cvrp/", "model/vrptw/")
+# Frozen weights of other problems (problems/<name>/weights/, repo-layout rule).
+PROTECTED_RE = re.compile(r"^problems/[^/]+/weights/")
 MIN_EFFECT_PP = 0.15
 MARGIN_PP = 0.15
 MEMORY_MARGIN = 0.05   # non-inferiority on mean peak memory, unless a trade is declared
@@ -106,7 +108,7 @@ def arm_info(spec: str, base_commit: str = None):
         # The candidate's own changes: from where it branched off the baseline to its head.
         fork = git(path, "merge-base", base_commit, "HEAD") if base_commit else commit
         changed = git(path, "diff", "--name-only", fork, "HEAD").splitlines()
-        touched = [f for f in changed if f.startswith(PROTECTED)]
+        touched = [f for f in changed if f.startswith(PROTECTED) or PROTECTED_RE.match(f)]
         added = [l[1:] for l in git(path, "diff", "-U0", fork, "HEAD").splitlines()
                  if l.startswith("+") and not l.startswith("+++")]
         flags = sorted({pat for pat in AUDIT_PATTERNS for l in added if re.search(pat, l)})

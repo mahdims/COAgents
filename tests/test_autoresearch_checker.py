@@ -58,6 +58,31 @@ class CheckerTest(unittest.TestCase):
         assert decide(1.29, 0.30).startswith("keep")
         assert decide(1.31, 0.30).startswith("reject: peak memory")
 
+    def test_new_children_are_not_escapes(self):
+        # The tree must come from the same snapshot as the scan: a child started after
+        # any cached table was taken is still inside the solver's tree.
+        import subprocess
+        import sys
+        import time
+        from autoresearch.harness import run as runmod
+        home = "/nonexistent/ar-test-home"
+        t0 = time.time()
+        runmod._tree(__import__("psutil").Process(os.getpid()))   # warm the shared cache
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2)"],
+                                 env=dict(os.environ, HOME=home))
+        try:
+            time.sleep(0.3)
+            self.assertEqual([p.pid for p in runmod._escaped(t0, home, os.getpid())], [])
+            self.assertEqual([p.pid for p in runmod._escaped(t0, home, None)], [child.pid])
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_protected_weights(self):
+        from autoresearch.harness import batch
+        self.assertTrue(batch.PROTECTED_RE.match("problems/jssp/weights/move.pt"))
+        self.assertFalse(batch.PROTECTED_RE.match("problems/jssp/adapter.py"))
+
     def test_simplicity_rule(self):
         from autoresearch.harness import batch
         arm = {"failures": 0, "violations": 0}
