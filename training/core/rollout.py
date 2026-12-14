@@ -177,17 +177,25 @@ def best_moves(extra, dist, n_moves: int) -> typing.Tuple[np.ndarray, np.ndarray
 
 
 def expansion_set(parent: np.ndarray, keys: np.ndarray, expand: int) -> typing.Set[int]:
-    """A connected set to label: the newest solution (the stall state the solver decides at),
-    the best-key solution (the M6a control acts on it) and the newest's ancestors, nearest first,
-    then the best's, until `expand` solutions."""
+    """A connected set to label: the newest solution (the stall state the solver decides at), the
+    best-key solution (the M6a control acts on it) and the tree path between them through their
+    common ancestor, whatever its length; then further ancestors of the newest until `expand`."""
     n = len(keys)
     newest, best = n - 1, int(np.argmin(keys))
-    chosen = {newest, best}
-    for start in (newest, best):
-        i = int(parent[start])
-        while i >= 0 and len(chosen) < expand:
-            chosen.add(i)
-            i = int(parent[i])
+
+    def ancestors(i):
+        out = [i]
+        while parent[out[-1]] >= 0:
+            out.append(int(parent[out[-1]]))
+        return out
+
+    up_new, up_best = ancestors(newest), ancestors(best)
+    common = next(i for i in up_new if i in set(up_best))   # the root is common to both
+    chosen = set(up_new[:up_new.index(common) + 1]) | set(up_best[:up_best.index(common) + 1])
+    for i in up_new[up_new.index(common) + 1:]:
+        if len(chosen) >= expand:
+            break
+        chosen.add(i)
     return chosen
 
 

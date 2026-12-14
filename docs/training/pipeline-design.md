@@ -239,9 +239,10 @@ and `search_key`, `descent_moves`, `cost_scale` when present) and imports nothin
 - `State`: one basin prefix at one moment of a run: source tag (`jump_landing`, `sweep_end`,
   `warm_start`, `perturbed_reference`), incumbent key, run id, position, and the basin's
   solutions with parent and move.
-- `label_state` expands a connected set of about `expand` solutions: the newest (the stall
-  state the solver decides at), the best-key one (the M6a control acts on it), and the newest's
-  ancestors. It returns a corpus `Graph` of kind `rollout`: `dist` is the search key, and `extra`
+- `label_state` expands a connected set: the newest solution (the stall state the solver
+  decides at), the best-key one (the M6a control acts on it), the whole tree path between them
+  through their common ancestor whatever its length, then further ancestors of the newest up to
+  `expand` solutions. It returns a corpus `Graph` of kind `rollout`: `dist` is the search key, and `extra`
   holds, per solution and move, `changed`, `key_after_move`, `key_after_descent`, `price` and
   `seed`; per solution `expanded`, `key_after_sweep` (one sweep with no move first),
   `moves_to_basin_min`; and per state `basin_final_min`, `incumbent_key`, `cost_scale`,

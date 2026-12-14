@@ -34,7 +34,22 @@ def basin(ad, steps, seed):
     return rollout.State("sweep_end", min(keys), 0, steps, np.array(parent), np.array(move), sols)
 
 
+def check_expansion_connected():
+    # the reviewer's case: best 3 and newest 6 meet only at the root 0
+    parent = np.array([-1, 0, 1, 2, 0, 4, 5])
+    keys = np.array([9., 8., 7., 1., 6., 5., 4.])
+    got = rollout.expansion_set(parent, keys, 4)
+    assert got == {0, 1, 2, 3, 4, 5, 6}, got
+    for i in got:
+        assert parent[i] < 0 or parent[i] in got
+    # on a chain the path from best to newest is kept, then more ancestors up to the budget
+    chain = np.arange(-1, 9)
+    assert rollout.expansion_set(chain, np.array([5., 4, 3, 2, 1, 2, 3, 4, 5, 6]), 3) == {4, 5, 6, 7, 8, 9}
+    assert rollout.expansion_set(chain, np.arange(10, 0, -1).astype(float), 3) == {7, 8, 9}
+
+
 def main():
+    check_expansion_connected()
     ad = JSSPAdapter(generate_taillard(10, 5, 7))
     st = basin(ad, 8, 1)
     g1 = rollout.label_state(rollout.Rollout(ad), st, random.Random(3), expand=3)
@@ -45,8 +60,9 @@ def main():
             assert np.array_equal(a, b, equal_nan=a.dtype.kind == "f"), k
     ex = g1.extra["expanded"]
     # connected expansion: the newest, the best-key solution and ancestors
-    assert 2 <= ex.sum() <= 4 and ex[-1] and ex[int(np.argmin(g1.dist))]
-    assert ex[g1.parent[-1]]          # the newest and its parent form a labelled block
+    assert ex.sum() >= 2 and ex[-1] and ex[int(np.argmin(g1.dist))]
+    tops = [i for i in np.flatnonzero(ex) if g1.parent[i] < 0 or not ex[g1.parent[i]]]
+    assert len(tops) == 1, tops        # connected: one expanded solution without an expanded parent
     assert np.isnan(g1.extra["key_after_move"][~ex]).all() and np.isnan(g1.extra["key_after_sweep"][~ex]).all()
     assert (g1.best_move[~ex] == ad.n_moves).all()
     # a move label is a changed move that beats the sweep alone
