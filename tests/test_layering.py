@@ -64,6 +64,8 @@ def flat_problem_modules():
         names.update(os.path.splitext(os.path.basename(p))[0]
                       for p in glob.glob(os.path.join(REPO, d, "*.py")))
     names.discard("__init__")
+    # the folders are packages too ("from heuristics.VRPSolution import ...")
+    names.update(os.path.basename(d.rstrip("/")) for d in FLAT_PROBLEM_DIRS)
     return names
 
 
@@ -71,15 +73,24 @@ def imported_modules(path):
     """Every module an import statement in the file names, at any depth."""
     with open(os.path.join(REPO, path)) as f:
         tree = ast.parse(f.read(), filename=path)
+    # package of the file, for relative imports ("from ..vrp import x" in training/core/)
+    package = os.path.dirname(path).replace("/", ".").split(".") if os.path.dirname(path) else []
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            found.add(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package[: len(package) - (node.level - 1)] if node.level - 1 <= len(package) else []
+                module = ".".join(base + ([node.module] if node.module else []))
+            else:
+                module = node.module
+            if not module:
+                continue
+            found.add(module)
             # "from problems import vrp" names the sub-package through the alias
-            if node.module in PROBLEM_PACKAGES:
-                found.update(f"{node.module}.{alias.name}" for alias in node.names)
+            found.update(f"{module}.{alias.name}" for alias in node.names
+                         if module.split(".")[0] in PROBLEM_PACKAGES and module.count(".") == 0)
     return found
 
 
