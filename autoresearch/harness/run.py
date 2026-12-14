@@ -188,6 +188,14 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
     except OSError:
         pass
 
+    # Self-reported progress (iterations); a diagnostic only, never used in a decision.
+    progress = None
+    try:
+        with open(os.path.join(out, "progress.json")) as f:
+            progress = json.load(f)
+    except (OSError, ValueError):
+        pass
+
     violations = []
     if killed_by == "wall_backstop":
         violations.append("wall_backstop")
@@ -207,7 +215,7 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
     if not keep:
         shutil.rmtree(work, ignore_errors=True)
     return {"final": final, "errors": errors, "curve": curve, "n_writes": len(writes), "trace": trace,
-            "n_infeasible_writes": n_infeasible, "cpu": round(cpu, 2), "wall": round(wall, 2),
+            "progress": progress, "n_infeasible_writes": n_infeasible, "cpu": round(cpu, 2), "wall": round(wall, 2),
             "peak_rss_mb": round(peak_rss / 2 ** 20, 1), "max_threads": max_threads, "max_procs": max_procs,
             "ended": killed_by, "returncode": proc.returncode, "violations": violations, "log_tail": tail,
             "workdir": work if keep else None}
