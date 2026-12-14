@@ -59,6 +59,9 @@ TIERS = {
     "T1": {"budget": {50: 10, 100: 20}, "seeds": 1, "max_items": None, "decides": False},
     "T2": {"budget": {50: 30, 100: 60}, "seeds": 2, "max_items": None, "decides": False},
     "T3mac": {"budget": {50: 30, 100: 60}, "seeds": 1, "max_items": None, "decides": True},
+    # Fir validation tier: wall-clock budgets (60 s per 100 customers) on dedicated cores
+    # of one Slurm allocation, one worker per core. Generated holdout sets only.
+    "T3fir": {"budget": {50: 30, 100: 60}, "seeds": 1, "max_items": None, "decides": True},
 }
 
 
@@ -167,10 +170,18 @@ def main():
     if a.tier == "T0":
         items = ([it for it in m["items"] if it["n"] == 50 and it["problem"] == "cvrp"][:2] +
                  [it for it in m["items"] if it["n"] == 50 and it["problem"] == "vrptw"][:2]) or items
-    if split == "holdout" and a.tier not in ("T3mac",):
-        raise SystemExit("holdout sets are only run at T3mac")
-    if split == "dev" and a.tier == "T3mac":
-        raise SystemExit("T3mac decisions need a holdout set")
+    if split == "holdout" and a.tier not in ("T3mac", "T3fir"):
+        raise SystemExit("holdout sets are only run at T3mac or T3fir")
+    if split == "dev" and a.tier in ("T3mac", "T3fir"):
+        raise SystemExit(f"{a.tier} decisions need a holdout set")
+    if a.tier == "T3fir":
+        if a.mode != "wall":
+            raise SystemExit("T3fir runs in wall mode")
+        cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+        if a.workers > cores:
+            raise SystemExit(f"T3fir needs one core per worker ({a.workers} workers, {cores} cores)")
+        if m["selection"].get("kind") != "generated":
+            raise SystemExit("T3fir needs a generated holdout set")
     if a.diagnostic and split != "dev":
         raise SystemExit("diagnostic runs use dev sets only")
 
@@ -420,7 +431,7 @@ def decide(comp, arm, metric, decides, tier_name, flags=()):
         return "reject: failures or budget violations"
     if tgt is None:
         return "no comparison"
-    if tier_name in ("T0",):
+    if tier_name == "T0":
         return "sanity ok"
     if tier_name == "T1":
         return "clear loss" if tgt["lo"] > 0 and tgt["mean"] > 0.5 else "no clear loss"
