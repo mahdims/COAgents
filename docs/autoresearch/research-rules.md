@@ -12,8 +12,9 @@ reviewer and the auditor.
    that does not pay for itself is a valid card. It is kept if it loses nothing beyond
    the 0.15 pp margin on gap and primal integral and stays within the memory margin.
    Each round's ideation should consider at least one simplification.
-4. **Cards state the complexity.** Each card says roughly how many lines and options the
-   change adds or removes, and why that is worth it.
+4. **Cards state the complexity and the memory.** Each card says roughly how many lines and options the
+   change adds or removes, why that is worth it, and its expected peak-memory change
+   (round 2: every arm of 0001 came in at x1.29 to x1.45 and no card predicted it).
 5. **No duplicate work.** Before ideation and before any holdout decision, rebase the
    trunk on current `main` and check other workstreams' open and recently merged PRs
    that touch the same files. The baseline arm is always current `main`.
