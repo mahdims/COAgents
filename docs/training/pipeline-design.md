@@ -255,6 +255,13 @@ and `search_key`, `descent_moves`, `cost_scale` when present) and imports nothin
 - Leave label: by default the basin's final minimum is taken from the recorded prefix; pass
   `basin_final_min` and `final_min_position` when the basin's continuation is known.
 
+- Storage: `dist` of a rollout graph is the float64 search key (integer distances of the other
+  graph kinds stay int32).
+- Training: `MovesTask` reads `rollout` graphs next to `moves` graphs through `tasks.rollout_view`.
+  The positive node is the expanded solution whose best move reaches the lowest key after the
+  move plus one sweep, labelled with that move; keys become integer ranks, since the loss only
+  compares them with the block minimum, and unexpanded solutions rank last.
+
 Measured on one core (seven-solution basins, two solutions expanded): VRPTW-100 about 2.9 s per
 expanded solution (19 moves, each followed by a 19-move sweep), job shop 10x5 about 0.15 s.
 Routing is above the plan's 0.5 to 1.5 s estimate. The state sampler (which run, which
