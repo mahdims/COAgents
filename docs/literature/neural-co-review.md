@@ -29,7 +29,8 @@ operator selection, learned LNS and hyper-heuristics. Dropped: off-topic entries
 duplicates, and application papers in non-CO venues. The index holds 270 papers: 56
 constructive, 36 MILP, 28 learning-to-search, 26 multi-task and generalization, 21
 sampling and unsupervised, 20 heatmap, 16 LLM program search, 17 evaluations and
-benchmarks, and smaller groups.
+benchmarks, and smaller groups. (These counts are as of this review; 16 papers were added later for
+[sota-and-benchmarks.md](sota-and-benchmarks.md).)
 
 **Verification.**
 

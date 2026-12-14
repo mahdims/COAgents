@@ -44,8 +44,8 @@ reading depth used here.
 
 | Problem | Learned search (main comparison) | Constructive, with sampling or test-time search | Non-neural baselines needed besides HGS |
 |---|---|---|---|
-| CVRP | NDS (TMLR 2025), NeuOpt with a time limit (NeurIPS 2023), VRPAgent (TMLR 2026; LLM-designed operators, one CPU core) | LEHD with RRC, SGBS-EAS; ICAM and ELG for generalization to the X set | SISRs |
-| VRPTW | NDS (TMLR 2025), VRPAgent (TMLR 2026, N≥500) | RouteFinder (RF-TE), which is the current multi-task reference | SISRs, which beats PyVRP-HGS on VRPTW at short budgets for N≥500 |
+| CVRP | NDS (TMLR 2025), NeuOpt with 20k steps or a time limit (NeurIPS 2023), VRPAgent (TMLR 2026; LLM-designed operators, one CPU core) | LEHD with RRC, SGBS-EAS; ICAM and ELG for generalization to the X set | SISRs |
+| VRPTW | NDS (TMLR 2025), VRPAgent (TMLR 2026, N≥500) | RouteFinder (RF-TE, its best variant in its own table) | SISRs, which beats PyVRP-HGS on VRPTW at short budgets for N≥500 |
 | JSSP | TBGAT and L2S at 5,000 steps (UAI 2024, ICLR 2024) | SEVAL (2025), SI GD (TMLR 2024), SLIM (NeurIPS 2024) | CP-SAT and a tabu search (TS with N5 or i-TSAB) |
 
 **Benchmarks missing from the paper.** The paper tests only uniform random instances at
@@ -59,24 +59,48 @@ N ≤ 100 from the MVMoE and NeuOpt test sets. Missing:
 - JSSP: Taillard and DMU as the main sets, with ABZ, FT, LA, ORB, SWV and YN at small
   sizes (already planned in `docs/ideas/jssp-integration-design.md`, E5).
 - Protocols: a fixed time budget normalized across machines, as in the Routing Arena
-  (PassMark ratio, WRAP metric) and the 12th DIMACS challenge (primal integral).
+  (PassMark ratio, WRAP metric) and the 12th DIMACS challenge (time-normalized
+  scoring over the run).
 
-**Where COAgents likely stands.** On the paper's own CVRP-100 set it is 2.72% above
-HGS, while NDS is at 0.04% and NeuOpt at 0.15% with a 5 s budget (Section 3.1). On
-VRPTW the paper's "state of the art among learning-based methods" is measured against
-constructive models only. NDS, published in TMLR in May 2025 before the COAgents
-preprint, reports −0.19% against PyVRP-HGS at N=100, while COAgents is at 3.69% against
-HGS on a different set. The VRPTW claim would not survive a comparison with NDS as it
-stands. In the single-core regime, the harness measured COAgents at 3.5 pp against
-HGS's 0.1 pp and ALNS's 4.2 pp on its 24 development instances
-(`docs/autoresearch/first-run.md`). The active-basin change merged since then removed
-about 1.1 pp (Section 6).
+**Where COAgents likely stands.** The paper's CVRP table is NeuOpt's own table, on
+NeuOpt's 10,000-instance test set. On that same set, NeuOpt reports 0.15% at about the
+same time per instance as COAgents (16 s), against COAgents' 2.72%; the paper quotes
+NeuOpt's shortest configuration (1.94%). NDS reports 0.04% in 5 s on another set of the
+same distribution (Section 3.1). On VRPTW the paper's "state of the art among
+learning-based methods" is measured against constructive models only. NDS, published
+in TMLR in May 2025 before the COAgents preprint, reports −0.19% against PyVRP-HGS at
+N=100 on its own set, while COAgents is at 3.69% against HGS on the MVMoE set. The two
+sets differ, so this does not rank them, but it means the claim cannot be made without
+running NDS on the MVMoE set. On the harness (one CPU core, 20 s at N=100, a third of
+the main regime's budget), COAgents was 3.5 pp from the reference solutions, HGS
+0.1 pp and ALNS 4.2 pp, on 24 development instances (`docs/autoresearch/first-run.md`).
+The active-basin change merged since then measured about −1.1 pp (Section 6).
 
 ## 3. CVRP
 
-### 3.1 The paper's CVRP-100 test set (Kool et al., 10,000 instances)
+### 3.1 CVRP-100
 
-All rows use the same 10,000 instances. Gap is relative to HGS.
+**(a) The paper's test set: NeuOpt's 10,000 instances.** The COAgents paper takes its
+CVRP baselines from NeuOpt's Table 1 (its reference [25]); NeuOpt generated the
+instances uniformly following Kool et al. Gap relative to HGS (15.563). Time per
+instance is NeuOpt's total time divided by 10,000.
+
+| Method | Type | Gap | Time per instance | Hardware | Source |
+|---|---|---|---|---|---|
+| HGS | classical | 0 | about 22 s | 1 CPU | NeuOpt Table 1 |
+| LKH-3 | classical | 0.54% | about 49 s | 1 CPU | NeuOpt Table 1 |
+| POMO+EAS+SGBS (long) | constructive + search | 0.10% | about 35 s | GPU | NeuOpt Table 1 |
+| NeuOpt (D2A=5, 40k steps) | learned k-opt | 0.10% | about 33 s | GPU | NeuOpt Table 1 |
+| **NeuOpt (D2A=5, 20k steps)** | learned k-opt | **0.15%** | **about 16 s** | GPU | NeuOpt Table 1 |
+| NeuOpt (D2A=5, 6k steps) | learned k-opt | 0.30% | about 5 s | GPU | NeuOpt Table 1 |
+| NeuOpt (D2A=1, 10k steps) | learned k-opt | 0.60% | about 1.7 s | GPU | NeuOpt Table 1 |
+| DACT | learned 2-opt | 1.11% | about 15 s | GPU | NeuOpt Table 1 |
+| NeuOpt (D2A=1, 1k steps) | learned k-opt | 1.94% | about 0.2 s | GPU | NeuOpt Table 1; the row the paper quotes |
+| **COAgents (1k)** | learned search | **2.72%** | about 16 s | GPU-class | COAgents Table 2 |
+
+**(b) Kool et al.'s 10,000-instance test set, 5 s per instance.** Same distribution,
+different instances and a different HGS run (15.57). Do not rank these rows against
+table (a) by gap.
 
 | Method | Type | Gap | Time per instance | Hardware | Source |
 |---|---|---|---|---|---|
@@ -87,19 +111,15 @@ All rows use the same 10,000 instances. Gap is relative to HGS.
 | NeuOpt, time limit | learned k-opt | 0.15% | 5 s | A100 | NDS Table 1 |
 | SGBS-EAS, time limit | constructive + search | 0.17% | 5 s | A100 | NDS Table 1 |
 | LEHD, time limit | constructive + RRC | 0.30% | 5 s | A100 | NDS Table 1 |
-| POMO+EAS+SGBS (long) | constructive + search | 0.10% | about 35 s | GPU | COAgents Table 2 (from NeuOpt) |
-| DACT | learned 2-opt | 1.11% | about 15 s | GPU | COAgents Table 2 |
-| NeuOpt (D2A=1, 1k steps) | learned k-opt | 1.94% | about 0.2 s | GPU | COAgents Table 2 |
 | BQ, beam 64 | constructive | 1.13% | 1 s | A100 | NDS Table 1 |
-| **COAgents (1k)** | learned search | **2.72%** | about 16 s | GPU-class | COAgents Table 2 |
 
 Two points about the paper's table:
 
-- The NeuOpt row it reports (1.94%) is a short configuration of 1,000 steps. NeuOpt's
-  own paper and the NDS table show it at 0.15% to 0.3% with more steps or the same
-  5 s budget. Reviewers will check this row.
-- NDS does not appear in the paper. Its code and weights are public
-  (`github.com/ahottung/NDS`), and it was published 12 months before the preprint.
+- It quotes NeuOpt's shortest configuration (1.94%, about 0.2 s per instance). On the
+  same instances and at about the same time per instance as COAgents, NeuOpt reports
+  0.15%. Reviewers will check this row.
+- NDS does not appear in the paper. Its code is public (`github.com/ahottung/NDS`),
+  and it was published 12 months before the preprint.
 
 ### 3.2 Larger CVRP (N = 500 to 2,000), 0.12 s per customer
 
@@ -151,6 +171,10 @@ table at a fixed budget. That is an opening for COAgents.
   across methods, and the time budgets are not matched. Treat it as unverified.
 - **NICO** (arXiv 2604.06940): a learned local search aimed at size generalization;
   reports NeuOpt and DACT failing badly above their training size. *(search summary)*
+- **SPO** (arXiv 2609.31179): LLM-discovered destroy and repair programs for LNS on
+  TSP and CVRP. **FOVEA** (arXiv 2609.22350): a learned destroy step for LNS on MILP
+  families, cast as image segmentation. Both relate to the Jump Agent's role.
+  *(abstract)*
 
 ## 4. VRPTW
 
@@ -159,7 +183,7 @@ table at a fixed budget. That is an opening for COAgents.
 | Test set | Used by | Reference | Reference objective, N=100 |
 |---|---|---|---|
 | MVMoE (Zhou et al., ICML 2024), 1,000 instances | COAgents paper, MVMoE, POMO-MTL | HGS | 24.34 |
-| RouteFinder (TMLR 2025), 1,000 instances | RouteFinder, CaDA, MTL-KD and later multi-task papers | HGS-PyVRP | 25.42 |
+| RouteFinder (TMLR 2025), 1,000 instances | RouteFinder; likely the later RL4CO-based multi-task papers (not checked per paper) | HGS-PyVRP | 25.42 |
 | NDS (TMLR 2025): Queiroga locations, Solomon-style time windows | NDS, VRPAgent | PyVRP-HGS | 12.98 |
 
 COAgents' gaps can be set only beside the first row's methods. To compare with the
@@ -222,7 +246,8 @@ each). Means for L2S and TBGAT are computed here from their per-size rows.
 | L2S, 5,000 steps | learned improvement (N5 swaps) | 7.4% | 3.0% | 1.5 to 8.4 min | L2S Table 1 |
 | SI GD (Pirnay and Grimm) | constructive, self-improvement | 8.2% | 1.7% | not reported in SEVAL | SEVAL Table 1 |
 | L2S, 500 steps | learned improvement | 12.2% | 7.9% | 9 to 50 s | SEVAL Table 1 |
-| SPN (Corsini et al., the SLIM model) | constructive | 13.3% | 5.8% | short | SEVAL Table 1 |
+| SLIM model, 128 samples | constructive with sampling | 8.4% | not given | short | SLIM Table 3 |
+| SPN (Corsini et al., the SLIM model), greedy | constructive | 13.3% | 5.8% | short | SEVAL Table 1 |
 | L2D | constructive dispatching | 27.1% | 13.6% | under 30 s | SEVAL Table 1 |
 
 Notes:
@@ -238,6 +263,8 @@ Notes:
   integration design as the bar)*
 - **ReSched** (ICLR 2026) reports the best results on DMU with a model trained only on
   10×10 instances. *(abstract)*
+- **Offline RL for JSSP** (Echeverria et al., arXiv 2410.15714), from the SEVAL group,
+  reports beating DRL methods and a neural LNS on Taillard. *(abstract)*
 - The policy-based hyper-heuristic preprint (arXiv 2601.11189) reports only one
   instance per size and is not a bar.
 
@@ -251,26 +278,28 @@ this as open.
 
 **In the paper (Tables 1 and 2):**
 
-- CVRP-100: 2.72% above HGS, about 16 s per instance. Behind every learned-search
-  method in Section 3.1 run at 5 s, and close to the constructive AM+LCP (2.81%).
+- CVRP-100: 2.72% above HGS, about 16 s per instance. On the same instances NeuOpt
+  reports 0.15% at about the same time, and DACT 1.11%; COAgents is close to the
+  constructive AM+LCP (2.81%).
 - VRPTW-100: 3.69% above HGS on the MVMoE set, below every constructive model on that
   set and below the paper's ALNS (4.68%). There is no learned-search VRPTW baseline in
   the paper.
 
-**In the single-core regime (harness, `docs/autoresearch/first-run.md`):** on 24
-development instances (CVRP and VRPTW, N=50 and 100), COAgents was 3.5 pp above the
-reference solutions, HGS 0.1 pp (better on all 24 instances) and ALNS 4.2 pp. The
-active-basin change (PR #29, now the default) measured −1.13 pp on the hold2 holdout,
-so COAgents is now roughly 2.4 pp above the references in that regime, if the two
-measurements (different sets) can be combined. That is below ALNS but still about
-2 pp behind HGS, and further behind NDS and SISRs, which sit within 0.3% of HGS at
-N=100 with less time.
+**On one CPU core (harness, `docs/autoresearch/first-run.md`):** on 24 development
+instances (CVRP and VRPTW, N=50 and 100) at the T1 budget (10 s at N=50, 20 s at N=100,
+a third of the main regime's), COAgents was 3.5 pp from the reference solutions, HGS
+0.1 pp (better on all 24 instances) and ALNS 4.2 pp, which the harness report calls
+level with COAgents. The active-basin change (PR #29, now the default) measured
+−1.13 pp on the hold2 holdout at 30 / 60 s. The two numbers come from different sets
+and budgets and do not add up to a current figure. No number at the full main-regime
+budget against HGS is recorded yet; that is the first thing to measure.
 
-**Reading.** COAgents beats ALNS with the same moves, which supports the paper's
-mechanism claim (learned control beats adaptive operator selection). It does not
-support a state-of-the-art claim against learned search. Against NDS, NeuOpt with a
-time budget, VRPAgent or SISRs, COAgents is about 2 to 3.5 pp behind at N=100 on both
-problems.
+**Reading.** In the paper COAgents beats ALNS with the same moves, which supports the
+mechanism claim (learned control beats adaptive operator selection); on one core the
+harness found the two level. The evidence does not support a state-of-the-art claim
+against learned search. On CVRP-100 the same-set comparison puts COAgents about 2.6 pp
+behind NeuOpt at equal time. On VRPTW no same-set comparison exists; NDS and SISRs sit
+within 0.2% of HGS on their set, while COAgents is 3.7% from HGS on its own.
 
 ## 7. What to add to the evaluation
 
