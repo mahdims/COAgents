@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -67,10 +68,26 @@ def arm_info(spec: str, base_commit: str = None):
     raise SystemExit(f"unknown arm {spec}")
 
 
+def export(info, root):
+    """Read-only copy of the arm's commit without dataset/ (references and solutions live
+    there). Runs use this copy, so the checkout can change during a batch without effect."""
+    dest = os.path.join(root, "exports", info["commit"])
+    if not os.path.exists(dest):
+        tmp = dest + ".tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        arch = subprocess.run(["git", "-C", info["path"], "archive", "--format=tar", info["commit"], "--", ".",
+                               ":(exclude)dataset"], capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", tmp], input=arch, check=True)
+        subprocess.run(["chmod", "-R", "a-w", tmp], check=True)
+        os.rename(tmp, dest)
+    return dest
+
+
 def make_cmd(info, problem):
     py = sys.executable
     if info["kind"] == "coagents":
-        script = os.path.join(info["path"], "solve.py")
+        script = os.path.join(info["run_path"], "solve.py")
     else:
         script = os.path.join(HARNESS, "autoresearch", "harness", "baselines", f"{info['kind']}.py")
     return lambda f, o, s, b: [py, script, "--instance", f, "--type", problem, "--seed", str(s), "--out", o,
@@ -133,6 +150,9 @@ def main():
             raise SystemExit(f"arm {name}: checkout has uncommitted changes; commit first")
         if info["protected_touched"]:
             raise SystemExit(f"arm {name}: touches protected paths {info['protected_touched']}; rejected")
+    for info in arms.values():
+        if info["kind"] == "coagents":
+            info["run_path"] = export(info, a.root)
     names = list(arms)
     if a.tier == "T0":   # repeat every solver arm with the same seeds to catch nondeterminism
         for n in list(names):
@@ -207,7 +227,7 @@ def main():
               "machine": f"{platform.system()}-{platform.machine()}-{os.cpu_count()}cpu", "workers": a.workers,
               "harness_commit": harness_commit, "void": bool(moved),
               "harness_dirty": bool(git(HARNESS, "status", "--porcelain", "--untracked-files=no")),
-              "arms": {n: {k: v for k, v in arms[n].items() if k != "path"} for n in names},
+              "arms": {n: {k: v for k, v in arms[n].items() if k not in ("path", "run_path")} for n in names},
               "metric": a.metric, "rule_version": RULE_VERSION, "wall_s": round(time.time() - t_start, 1),
               "attempt": ledger_attempts(a.root, a.idea, a.tier) + 1 if a.idea else None,
               "summary": summary, "raw": raw_path, "raw_sha256": raw_sha}
