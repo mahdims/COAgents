@@ -1,6 +1,7 @@
 # Autoresearch for COAgents: loop and evaluation suite
 
-Status: **draft for discussion**. Nothing described here is implemented yet.
+Status: **agreed design**. The evaluation harness and the loop described here are not
+implemented yet; section 9 gives the build order and what already exists.
 Scope: the framework only (steps, roles, tools, records, evaluation suite). No method
 ideas are proposed or tested in this document.
 
@@ -67,7 +68,8 @@ Section 10 lists what is still to be decided.
 
 ## 2. Facts the design is built around
 
-These come from reading the repository at `main` (c1ba2d29), `METHOD_NOTES.md`, the
+These come from reading the repository at `main` (first at c1ba2d29, updated at
+d5708bb8), `METHOD_NOTES.md`, the
 paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md).
 
 1. **The solver is told the answer.** `RunHH.runHH` receives the best-known cost and
@@ -130,18 +132,23 @@ paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md
    N = 100 size for N = 1000. Whether `main` runs at all at N = 500 or 1000 is unknown.
 9. **Baselines are already available.** PyVRP (which provides HGS) is a dependency,
    ALNS is in `heuristics/`, and frozen `main` is the reference for COAgents itself.
-10. **Paired differences between variants are noisy.** The inference-speed study
-    compared variants on 16 VRPTW-100 instances (1,000 iterations, same seeds) and got
-    standard errors of 0.35 to 0.40 percentage points on the paired gap difference.
-    That implies a per-instance standard deviation of roughly 1.5 points, so 16
-    instances cannot resolve anything under about 1 point, and resolving 0.15 points
-    needs several hundred instances. This is the only variance measurement so far and
-    it drives the sample sizes in section 7.
+10. **Paired differences between variants are noisy, and the noise is mostly the
+    seed.** The inference-speed study ran stock against a variant on 1,000 VRPTW-100
+    instances ([`docs/results/inference-speed.md`](../results/inference-speed.md)).
+    The per-instance difference in gap had a standard deviation of 1.45 percentage
+    points, and two runs of the unchanged code with different seeds differed by just
+    as much (1.46). So a 16-instance comparison cannot resolve anything under about
+    1 point, resolving 0.15 points needs several hundred instances, and pairing by
+    instance removes little of the noise: a second seed on an old instance is worth
+    about as much as a new instance. GPU runs are also not repeatable with a fixed
+    seed. These figures are for N = 100 at 1,000 iterations and drive the sample
+    sizes in section 7.
 11. **The released code and weights contain defects that change behaviour when
     fixed.** Found by the memory and inference-speed studies
     ([`docs/ideas/memory-reduction.md`](../ideas/memory-reduction.md)): a pooling
     index that mixes rows across solutions in the move network, an inverted reference
-    array in the Hellinger jump selector, and near-zero cross-solution attention
+    array in the Hellinger jump selector (now switchable: `hellingerReference` in
+    `problems/vrp.py`, where `'stock'` keeps the released behaviour), and near-zero cross-solution attention
     parameters in the jump checkpoints. The weights were trained with the first of
     these in place, so a "fix" is not automatically an improvement and has to be
     judged like any other behaviour change.
@@ -149,14 +156,15 @@ paper, and the measurements in [`docs/setup/local-mac.md`](../setup/local-mac.md
     instances at about 19 s each, solved one after another, while the baselines it is
     compared with were run in parallel. Time has to be reported per instance on
     stated resources.
-13. **The split between a problem-independent core and problem-specific parts exists
-    in the networks but not in the search code.** The graph layers, the transformer
-    over the search history, the graph embedding and the selection heads contain no
-    routing concepts. The search loop, the history and feature code, the jump decoding
-    and the beam search do (routes, depots, capacity and time windows appear in
-    `HyperHeuristic.py`, `historyHH.py`, `model/inferance.py`, `beamHH.py`). The
-    selection network also takes per-customer features directly, so its input layout
-    is fixed by the routing encoding.
+13. **The split between a problem-independent core and problem-specific parts now
+    exists in the code.** The graph layers, the transformer over the search history,
+    the graph embedding and the selection heads never contained routing concepts.
+    The search loop, the feature code, the network input sizes and the jump have
+    since been moved behind an adapter and a problem-module interface in `problems/`
+    (`base.py` for the interface, `vrp.py` for routing), with a test that the routing
+    adapter reproduces the previous behaviour
+    ([`docs/ideas/problem-adapter.md`](../ideas/problem-adapter.md)). No second
+    problem is implemented yet.
 
 ---
 
@@ -276,9 +284,9 @@ Rules that follow:
   share a lot, so this is a weak test; the stronger one is the portability check in
   section 7.7.
 
-The search code does not have this separation today (section 2, item 13). Making the
-interface explicit is a class A change (same trajectory) and one of the first build
-tasks, since the lint rule and the portability check depend on it.
+The interface exists in `problems/` (section 2, item 13). What remains is the
+layering check, which can now be written against that package, and the second
+problem for the portability check.
 
 **Invariant 2: prefer frozen pretrained models for the problem module.** The
 problem module is the part that has to be redone for each new problem and the part
@@ -448,9 +456,10 @@ Tools:
 |---|---|---|
 | `scripts/profiling/profile_run.py` | exists | diagnosis; time and memory per phase |
 | `scripts/profiling/memory_probe.py` | exists | history size per call, peak memory per network call, equivalence check of rewritten jump inference on saved inputs |
-| `docs/ideas/memory-reduction.md`, inference-speed results | exist (the second in review) | measured cost breakdown and the first backlog of candidates |
-| Mac environment, Fir environment and Slurm scripts | exist (Fir in review) | smoke and development tiers on the Mac; validation and milestone tiers on Fir |
-| `docs/literature/` (60 papers reviewed) | exists | grounding for idea cards |
+| `docs/ideas/memory-reduction.md`, `docs/results/inference-speed.md` | exist | measured cost breakdown and the first backlog of candidates |
+| Mac environment, Fir environment and Slurm scripts | exist | smoke and development tiers on the Mac; validation and milestone tiers on Fir |
+| `docs/literature/` (two reviews and an index of 270 papers) | exists | grounding for idea cards |
+| `problems/` adapter and problem-module interface | exists | the layer boundary for invariant 1; where a second problem and frozen problem modules plug in |
 | PyVRP HGS, in-repo ALNS | exist | reference costs and time-matched baselines |
 | `optimization-heuristic-ideation` skill | exists | steps 2 and 3 |
 | `opt-algo-tester` skill | exists | steps 6 to 9, with the changes below |
@@ -555,6 +564,7 @@ a few each.
 |---|---|---|---|
 | Dev | A fixed slice of the bundled sets (by a hash of the instance name) plus a few generated instances per stratum | Loop sees everything, per instance, including solutions | Permanent. Assumed overfitted |
 | Validation | Generated, all strata | Loop sees per-stratum aggregates and the decision, not per-instance results | An *epoch*: replaced by a new set from a new seed after a fixed number of decisions (proposed: 30) or at each milestone |
+| Confirmation | Generated from the same strata as the validation set, with a different seed, at the start of each epoch | Loop sees the confirmation verdict and aggregates only. Used only for changes already kept on validation | Replaced with the validation set |
 | Milestone test | Generated at run time from a seed that is not stored where the loop can read it, including one or two distribution families defined outside the repository | Loop sees the scorecard only | Single use. A new seed every milestone |
 | Report sets | The remaining bundled instances and the classical benchmarks | Loop sees the scorecard only | Run at milestones, for tables comparable with the paper and the literature. Never used to keep or reject |
 
@@ -747,7 +757,7 @@ change is "numerically equivalent, trajectory differs" and is judged as class B 
 quality as a non-inferiority axis; if they do not, it is simply class B.
 
 **Sample sizes.** With a per-instance standard deviation of the paired gap difference
-near 1.5 points (section 2, item 10; one measurement, at N = 100 and 1,000
+near 1.5 points (section 2, item 10; measured on 1,000 instances at N = 100 and 1,000
 iterations), the 95 % interval on a mean difference has a half-width of about
 2.9 / sqrt(n) points: 0.74 at n = 16, 0.24 at n = 150, 0.12 at n = 600. An effect
 needs to be about 1.4 times the half-width to be detected four times out of five.
@@ -758,8 +768,10 @@ Three consequences:
   which are much less noisy.
 - The validation tier puts most of its instances where runs are cheap. Its
   in-distribution block has 600 instances with one seed each, which resolves about
-  0.17 points; more instances are worth more than more seeds per instance until
-  calibration shows otherwise.
+  0.17 points. Since the noise is mostly the seed (section 2, item 10), a second
+  seed on the same instance would reduce it about as much as a new instance; new
+  instances are preferred because they also guard against a set that happens to
+  suit the change.
 - The proposed minimum effect on in-distribution gap is therefore 0.15 points, not
   smaller. A change believed to be worth less than that is tested at a milestone-size
   run or bundled with related changes, and is not kept on a validation run alone.
@@ -779,7 +791,10 @@ numbers in this document are placeholders until then.
 and the measured gain of those that pass is biased upward. Three measures: the
 minimum effect; the retry limit and validation epochs (sections 4 and 7.2); and
 confirmation, in which a change kept on validation is re-measured in the independent
-re-run on different seeds, and only that second measurement is quoted as its effect.
+re-run on the confirmation set (different instances from the same strata, and
+different seeds), and only that second measurement is quoted as its effect. Re-running
+on the validation instances would not do: a change that won because of which
+instances happened to be in the set would win again.
 The milestone test then measures the integration branch as a whole.
 
 ### 7.7 Guards against reward hacking
@@ -815,8 +830,8 @@ The time and memory of any frozen model count inside the budget like everything
 else.
 
 **Independent re-run.** Before a kept change is proposed for `main`, the auditor checks
-out the candidate commit cleanly, has the harness run the validation tier again on
-different seeds, and reads the diff against a short checklist (protected paths
+out the candidate commit cleanly, has the harness run the validation tier on the
+confirmation set (section 7.2), and reads the diff against a short checklist (protected paths
 untouched, flag present, no instance-keyed data, no new dependencies or solver calls
 outside the allow-list, no reads outside the working directory). The auditor works
 from the commit and the ledger, not from the implementer's account. If the re-run's
@@ -848,18 +863,19 @@ implementation task is to calibrate these.
 | T1 smoke | Mac | 24 dev (6 per problem and size, N = 50 and 100) | 1 | 10 s (N = 50), 20 s (N = 100), CPU time | 6 core-min per arm | 2 to 4 min with 4 workers (baseline cached per day) | Many iterations a day; catches clear losses. Never a keep |
 | T2 development | Mac or Fir | 64 dev (in-distribution, plus N = 200) | 2 | standard (30 to 120 s) | about 2.3 core-h per arm, 4.5 for 2 arms | 35 min (baseline cached) to 70 min on the Mac with 4 workers; about 10 min on 32 Fir cores plus queue | Reject or go on. Tuning is allowed here |
 | T3 validation | Fir | 792: an in-distribution block of 600 (2 problems x N = 50 and 100 x 150) and a generalisation block of 192 (16 strata x 12, N = 100 to 500) | 1 (in-distribution), 2 (generalisation) | standard (30 to 300 s) | about 22 core-h per arm, 44 for 2 arms | 40 to 60 min on 64 cores plus queue | The keep decision. Counted against the retry limit and the epoch |
-| T3 re-run | Fir | same set | new seeds | standard | about 44 core-h (both arms) | 40 to 60 min | Confirmation by the auditor |
+| T3 re-run | Fir | the confirmation set: same strata and size, different instances | as T3 | standard | about 44 core-h (both arms) | 40 to 60 min | Confirmation by the auditor |
 | T4 milestone | Fir | about 600 fresh (all strata, held-out families, N up to 1000) plus report sets | 5 | standard and short | about 230 core-h per arm, 460 for 2 arms on the fresh set; report sets extra | 3 to 4 h on 128 to 192 cores | Scorecard of the integration branch; numbers for tables. Every 10 or so kept changes, or on request |
 
 One-off costs per instance set (estimates): references for a validation epoch, 792
 instances x 3 seeds at four times the standard budget, about 175 core-h; HGS, ALNS and
-floor baselines for the same set at the standard budget, about 65 core-h. For a milestone set these are roughly three to four times larger,
+floor baselines for the same set at the standard budget, about 65 core-h. The
+confirmation set costs the same again, so about 480 core-h per epoch for both. For a milestone set these are roughly three to four times larger,
 mostly because of N = 1000.
 
 What this gives in practice: tens of smoke runs a day per implementer on the Mac, a
 handful of development runs (more if they go to Fir), and a validation decision in about an hour of Fir time
-plus queueing. A validation epoch of 30 decisions costs on the order of 2,000 core-h
-including confirmation re-runs and references.
+plus queueing. A validation epoch of 30 decisions costs on the order of 2,300 core-h
+including confirmation re-runs and the references for both sets.
 
 Scheduling on Fir (from [`docs/setup/fir.md`](../setup/fir.md)): the CPU allocation
 currently has low priority, with waits from a few minutes to about an hour for small
@@ -873,8 +889,7 @@ all, and in how much memory (if it does not, those strata start as recorded fail
 and become the first complexity targets); whether the GPU regime on H100 slices is
 worth running at the validation tier or only at milestones; the per-instance spread
 of paired differences at each size and budget (only N = 100 at 1,000 iterations is
-known), which fixes the block sizes; and how much of the spread is between seeds on
-one instance, which decides between more seeds and more instances.
+known), which fixes the block sizes.
 
 **Promotion.** T0 must pass to run T1. T1 must not be clearly worse to run T2. T2 must
 show the predicted direction to request T3. T3 decides. A T3 keep goes to the re-run.
@@ -1043,9 +1058,8 @@ Build order once this design is agreed (each a small pull request):
 
 1. The run contract: a budget-only solver entry point with no reference cost, writing
    checkpointed routes; adapters for HGS, ALNS and the floor baseline.
-2. The layer interface (core, problem adapter, problem module) as a
-   trajectory-preserving refactor, with the layering check and a minimal second
-   problem for the portability check.
+2. The layering check against `problems/` (the interface itself is done), and the
+   second problem for the portability check.
 3. The checker and its tests against the bundled `.sol` files.
 4. The harness: working-directory isolation, budget enforcement, metrics, paired
    statistics, ledger writer, protected-path check.
