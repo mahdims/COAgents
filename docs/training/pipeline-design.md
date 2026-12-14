@@ -228,3 +228,41 @@ Rerun on a corpus regenerated with both fixes (v3: 360 training + 48 held-out se
   0.71 -> 1.45. The chain-root bug was not the main cause of the overfitting.
 - Paired search, same 200 instances: fine-tuned jump 5.96 % vs released 6.05 %,
   diff -0.09 pts, 95 % CI [-0.34, +0.15], better / worse 101 / 93. Non-inferior.
+
+## 9. Rollout labels (`training/core/rollout.py`)
+
+The single label generator for the shared modules (plan `docs/ideas/shared-modules-plan.md`
+section 4; schema owned by shared-modules, handoff 2026-12-14). It calls only the problem
+adapter of `problems/base.py` (`new_solution`, `set_rng`, `copy_into`, `apply_move`, `embed`,
+and `search_key`, `descent_moves`, `cost_scale` when present) and imports nothing problem-specific.
+
+- `State`: one basin prefix at one moment of a run: source tag (`jump_landing`, `sweep_end`,
+  `warm_start`, `perturbed_reference`), incumbent key, run id, position, and the basin's
+  solutions with parent and move.
+- `label_state` expands the newest solution and `expand - 1` others at random, and returns a
+  corpus `Graph` of kind `rollout`: `dist` is the search key, `best_move` the move with the lowest
+  key after descent (`n_moves` where not expanded), and `extra` holds, per solution and move,
+  `changed`, `key_after_move`, `key_after_descent`, `price` (CPU seconds of the move call) and
+  `seed`, plus `expanded`, `moves_to_basin_min`, and the per-state `basin_final_min`,
+  `incumbent_key`, `cost_scale`, `run_id`, `position`, `source` (index into `SOURCES`).
+- Seed of a (solution, move) pair: 63 bits of BLAKE2b over the solution code and the move id.
+  The move runs with that seed for the solution's generator and NumPy's global one, so labels
+  are reproducible (checked: two runs give identical arrays apart from `price`).
+- Descent: one first-improvement sweep over `adapter.descent_moves()` in the order given,
+  default every move in id order. `descent_spec(adapter)` returns what goes in the manifest.
+  The job shop adapter declares `(0, 3, 4, 1, 6, 5)` (no long tabu, no kick); routing declares
+  none yet and descends over all 19 moves.
+- Leave label: by default the basin's final minimum is taken from the recorded prefix; pass
+  `basin_final_min` and `final_min_position` when the basin's continuation is known.
+
+- Storage: `dist` of a rollout graph is the float64 search key (integer distances of the other
+  graph kinds stay int32).
+- Training: `MovesTask` reads `rollout` graphs next to `moves` graphs through `tasks.rollout_view`.
+  The positive node is the expanded solution whose best move reaches the lowest key after the
+  move plus one sweep, labelled with that move; keys become integer ranks, since the loss only
+  compares them with the block minimum, and unexpanded solutions rank last.
+
+Measured on one core (seven-solution basins, two solutions expanded): VRPTW-100 about 2.9 s per
+expanded solution (19 moves, each followed by a 19-move sweep), job shop 10x5 about 0.15 s.
+Routing is above the plan's 0.5 to 1.5 s estimate. The state sampler (which run, which
+moments) is not part of this module; it comes with the on-policy corpus (card M8).

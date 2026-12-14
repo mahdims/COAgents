@@ -24,6 +24,24 @@ class Batch:
     inputs: typing.Optional[np.ndarray] = None     # jump: decision matrices of the input solutions (baseline)
 
 
+def rollout_view(g, n_moves: int) -> typing.Tuple[np.ndarray, np.ndarray]:
+    """Node and move labels from a rollout graph (training/core/rollout.py): the positive node is
+    the expanded solution whose best move reaches the lowest key after the move and one descent
+    sweep, and its label is that move. Keys become integer ranks (the loss only compares them for
+    equality with the block minimum); unexpanded solutions rank last and are never positive."""
+    after = g.extra["key_after_descent"]
+    expanded = g.extra["expanded"].astype(bool)
+    value = np.where(expanded, np.nanmin(np.where(np.isnan(after), np.inf, after), axis=1), np.inf)
+    finite = np.isfinite(value)
+    rank = np.full(len(value), 0, np.int64)
+    if finite.any():
+        _, inv = np.unique(value[finite], return_inverse=True)
+        rank[finite] = inv
+        rank[~finite] = inv.max() + 1
+    best = np.where(expanded, np.asarray(g.best_move, np.int64), n_moves)
+    return rank, best
+
+
 class MovesTask:
     """Node and move selection.
 
@@ -41,6 +59,8 @@ class MovesTask:
         self.keep_node_ties = keep_node_ties
 
     def labels(self, g) -> typing.Tuple[np.ndarray, np.ndarray]:
+        if g.kind == "rollout":
+            return rollout_view(g, self.n_moves)
         if self.metric == "default" or not g.extra:
             return g.dist, g.best_move
         if self.metric == "cost":
@@ -54,7 +74,7 @@ class MovesTask:
     def sample_one(self, rec: InstanceRecord, children, rng: np.random.Generator) -> typing.Optional[Batch]:
         """One training sample: sub-graphs of different search graphs of one instance."""
         inst = self.adapter.instance(rec.payload)
-        graphs = [i for i, g in enumerate(rec.graphs) if g.kind == "moves"]
+        graphs = [i for i, g in enumerate(rec.graphs) if g.kind in ("moves", "rollout")]
         if not graphs:
             return None
         rng.shuffle(graphs)
