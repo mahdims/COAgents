@@ -98,10 +98,18 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float) -> dic
 
 def cmd_run(a) -> None :
     kinds = a.controllers or (["random", "roulette", "bandit"] + [f"only:{k}" for k in range(len(MOVE_NAMES))])
+    valid = {"random", "roulette", "bandit"} | {f"only:{k}" for k in range(len(MOVE_NAMES))}
+    unknown = [k for k in kinds if k not in valid]
+    if unknown :
+        sys.exit(f"unknown controllers {unknown}; choose from {sorted(valid)}")
     done = set()
     if os.path.exists(a.out) :
         with open(a.out) as f :
-            done = {(r["instance"], r["controller"], r["seed"]) for r in map(json.loads, f)}
+            previous = [json.loads(line) for line in f]
+        budgets = {r["seconds"] for r in previous}
+        if budgets and budgets != {a.seconds} :
+            sys.exit(f"{a.out} holds runs with budget {sorted(budgets)} CPU s, not {a.seconds}: use another output file")
+        done = {(r["instance"], r["controller"], r["seed"]) for r in previous}
     for name in a.instances :
         path = os.path.join(REPO, "dataset", "jssp", a.set, name + ".txt")
         for seed in a.seeds :
@@ -119,6 +127,9 @@ def cmd_report(a) -> None :
     for s in ("taillard", "classic") :
         with open(os.path.join(REPO, "dataset", "jssp", s, "BestObj.json")) as f :
             for (k, v) in json.load(f).items() : best_known[k] = v["cost"] or v["lower"]
+    budgets = sorted({r["seconds"] for r in rows})
+    if len(budgets) != 1 :
+        sys.exit(f"the files mix budgets {budgets} CPU s; report one budget at a time")
     kinds = sorted({r["controller"] for r in rows}, key=lambda k : (k.startswith("only"), k))
     instances = sorted({r["instance"] for r in rows})
     gap = lambda r : 100. * (r["best"] - best_known[r["instance"]]) / best_known[r["instance"]]
