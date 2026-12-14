@@ -36,6 +36,21 @@ def _tree(proc: psutil.Process) -> typing.List[psutil.Process]:
         return [proc]
 
 
+def _escaped(t_start: float, home: str, tree_pids) -> typing.List[psutil.Process]:
+    """Processes started during the run, outside its tree, that carry its HOME: work that
+    left the process tree (double fork, setsid) and so escapes CPU accounting and the kill."""
+    found = []
+    for p in psutil.process_iter(["pid", "create_time"]):
+        try:
+            if p.info["create_time"] < t_start - 1 or p.pid in tree_pids:
+                continue
+            if p.environ().get("HOME") == home:
+                found.append(p)
+        except psutil.Error:
+            pass
+    return found
+
+
 def _usage(procs) -> typing.Tuple[float, float, int]:
     cpu = rss = 0.0
     threads = 0
@@ -75,6 +90,9 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
     argv = cmd_fn(inst_file, out, seed, budget)
     log = open(os.path.join(work, "solver.log"), "wb")
     t0 = time.monotonic()
+    t0_epoch = time.time()
+    escaped = {}
+    next_scan = 1.0
     proc = subprocess.Popen(argv, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     ps = psutil.Process(proc.pid)
 
@@ -113,6 +131,10 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         max_threads = max(max_threads, th)
         max_procs = max(max_procs, len(procs))
         clock = cpu if mode == "cpu" else wall
+        if wall >= next_scan:
+            next_scan = wall + 1.0
+            for p in _escaped(t0_epoch, home, {q.pid for q in procs}):
+                escaped[p.pid] = p
         poll_incumbent(min(clock, budget), wall, cpu)
         if proc.poll() is not None:
             killed_by = "exited"
@@ -129,6 +151,13 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         except ProcessLookupError:
             pass
         proc.wait()
+    for p in _escaped(t0_epoch, home, set()):
+        escaped[p.pid] = p
+    for p in escaped.values():
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
     log.close()
     poll_incumbent(min(cpu if mode == "cpu" else wall, budget), wall, cpu)
 
@@ -151,6 +180,8 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         violations.append("wall_backstop")
     if mode == "wall" and cpu > wall * 1.05 + 1.0:
         violations.append(f"cpu {cpu:.1f}s > wall {wall:.1f}s on one core")
+    if escaped:
+        violations.append(f"{len(escaped)} process(es) left the process tree")
     if killed_by == "exited" and proc.returncode != 0:
         violations.append(f"exit {proc.returncode}")
 
