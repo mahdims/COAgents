@@ -74,7 +74,8 @@ class Trainer:
                  batch_size: int = 48, steps_per_epoch: int = 8, warmup_steps: int = 0,
                  grad_clip: float = 0.0, log: typing.Optional[typing.Callable] = None):
         self.model, self.task, self.device, self.run_dir = model.to(device), task, device, run_dir
-        self.opt = th.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+        # frozen parameters (requires_grad False, see models.apply_trainable) stay out of the optimiser
+        self.opt = th.optim.Adam([q for q in model.parameters() if q.requires_grad], lr=lr, weight_decay=weight_decay)
         self.sched = th.optim.lr_scheduler.StepLR(self.opt, step_size=100, gamma=0.998)
         self.batch_size, self.steps_per_epoch = batch_size, steps_per_epoch
         self.warmup_steps, self.grad_clip = warmup_steps, grad_clip

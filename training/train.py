@@ -15,15 +15,14 @@ import subprocess
 
 import torch as th
 
-from training import models
+from training import models, registry
 from training.core import checkpoint, corpus, tasks, trainer
-from training.vrp.adapter import VRPAdapter
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", choices=["moves", "jump"], required=True)
-    p.add_argument("--problem", choices=["vrptw", "cvrp"], required=True)
+    p.add_argument("--problem", choices=registry.names(), required=True)
     p.add_argument("--corpus", required=True)
     p.add_argument("--heldout", default="", help="held-out corpus for label metrics")
     p.add_argument("--run-dir", required=True)
@@ -42,6 +41,9 @@ def parse_args():
     p.add_argument("--label-metric", default="cost", choices=["cost", "directed", "undirected", "default"],
                    help="moves: what 'closest to the reference' means (see docs/training/pipeline-design.md)")
     p.add_argument("--k-refs", type=int, default=1, help="jump: references per instance (closest is the target)")
+    p.add_argument("--train-only", default="all",
+                   help="all | adapter (the problem's declared input layers) | comma-separated name prefixes or globs; "
+                        "everything else is frozen and the optimiser starts fresh")
     p.add_argument("--device", default="cuda" if th.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -50,9 +52,11 @@ def main():
     a = parse_args()
     trainer.seed_everything(a.seed)
     device = th.device(a.device)
-    adapter = VRPAdapter(a.problem)
+    adapter = registry.family(a.problem).adapter(a.problem)
     task = tasks.MovesTask(adapter, a.label_metric) if a.model == "moves" else tasks.JumpTask(adapter, a.k_refs)
-    model = models.build(a.model)
+    model = models.build(a.model, a.problem)
+    patterns = models.trainable_patterns(a.train_only, a.model, a.problem)
+    n_train, n_total = models.apply_trainable(model, patterns)
     bs = a.batch_size or (48 if a.model == "moves" else 16)
     spe = a.steps_per_epoch or (8 if a.model == "moves" else 25)
     log = trainer.jsonl_logger(os.path.join(a.run_dir, "log.jsonl"))
@@ -60,7 +64,8 @@ def main():
                          warmup_steps=a.warmup_steps, log=log)
     init_path = models.released_checkpoint(a.model, a.problem) if a.init == "released" else (None if a.init == "scratch" else a.init)
     if init_path:
-        tr.load(init_path, weights_only=a.reset_optim, lr=a.lr)
+        # a partial optimiser cannot take the released optimiser state
+        tr.load(init_path, weights_only=a.reset_optim or patterns is not None, lr=a.lr)
     elif a.lr is not None:
         for g in tr.opt.param_groups:
             g["lr"] = a.lr
@@ -70,6 +75,7 @@ def main():
         commit = "unknown"
     info = {"args": vars(a), "commit": commit, "corpus": corpus.manifest_hash(a.corpus) if os.path.exists(os.path.join(a.corpus, "manifest.json")) else None,
             "init": init_path, "init_hash": checkpoint.file_hash(init_path) if init_path else None,
+            "trainable_params": n_train, "total_params": n_total, "trainable_patterns": patterns,
             "start_epoch": tr.epoch, "start_global_step": tr.global_step}
     log({"event": "start", **info})
     eval_fn = None

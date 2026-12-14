@@ -51,7 +51,7 @@ def main():
     def load(kind, spec):
         path = models.released_checkpoint(kind, a.problem) if spec == "released" else (
             checkpoint.latest(spec) if os.path.isdir(spec) else spec)
-        m = models.build(kind)
+        m = models.build(kind, a.problem)
         checkpoint.load(path, m, weights_only=True)
         if kind == "moves":
             m.loss_solutions = False ; m.loss_heuristics = False
