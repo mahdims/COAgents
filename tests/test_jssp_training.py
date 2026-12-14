@@ -23,6 +23,24 @@ def check_payload() :
     assert (back.times == inst.times).all() and (back.machines == inst.machines).all()
 
 
+def check_search() :
+    # The core's rules: stagnation resets on a new basin minimum, and the best is the
+    # lowest search key over every solution, jump landings included
+    import random
+    from training.jssp import family
+    from problems.jssp.adapter import JSSPAdapter
+    ad = JSSPAdapter(instances.generate_taillard(8, 5, instances.SPLITS["train"] + 1))
+    (basins, sources, best) = family.search(ad, 300, random.Random(1))
+    keys = [ad.search_key(s) for b in basins for (s, _, _) in b]
+    assert ad.search_key(best) == min(keys)
+    for b in basins[:-1] :
+        k = [ad.search_key(s) for (s, _, _) in b] ; low = k[0] ; since = 0
+        for x in k[1:] :
+            if x < low : low = x ; since = 0
+            else : since += 1
+        assert since == family.STAGNATION or len(b) == family.BASIN_CAP , (since, len(b))
+
+
 def check_record() :
     fam = registry.family("jssp") ; cad = fam.adapter("jssp")
     a = types.SimpleNamespace(n=8, m=5, run_moves=120, states=3, expand=2)
@@ -68,6 +86,7 @@ def check_forward(cad, inst, rec) :
 
 if __name__ == "__main__" :
     check_payload()
+    check_search()
     (cad, inst, rec) = check_record()
     check_forward(cad, inst, rec)
     print("jssp training: ok")

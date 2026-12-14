@@ -48,23 +48,31 @@ def instance_name(problem : str, a, seed : int) -> str :
 
 
 def search(ad : JSSPAdapter, run_moves : int, rng : random.Random) :
-    """Uniform random search. Returns the basins, each a list of (solution, parent, move)
-    in creation order, and the source tag of each basin."""
+    """Uniform random search with the core's rules (core/HyperHeuristic.py): keys are
+    search keys; the stagnation count resets when the current basin's minimum improves;
+    a jump landing can become the best solution. Returns the basins, each a list of
+    (solution, parent, move) in creation order, the source tag of each basin, and the
+    best solution."""
     jump = JSSPKickModule(ad)
     start = ad.new_solution(rng) ; ad.initial_solution(start)
     basins = [[(start, -1, ad.n_moves)]] ; sources = ["warm_start"]
-    best = start.copy() ; since_best = 0
+    best = start.copy() ; best_key = basin_min = ad.search_key(start) ; since = 0
     for _ in range(run_moves) :
-        basin = basins[-1]
-        if since_best >= STAGNATION or len(basin) >= BASIN_CAP :
+        if since >= STAGNATION or len(basins[-1]) >= BASIN_CAP :
             (sol, _) = jump.jump(None, best.sequence.ravel(), 0, len(basins), rng)
-            basins.append([(sol, -1, ad.n_moves)]) ; sources.append("jump_landing") ; since_best = 0
-            basin = basins[-1]
+            basins.append([(sol, -1, ad.n_moves)]) ; sources.append("jump_landing") ; since = 0
+            basin_min = ad.search_key(sol)
+            if basin_min < best_key : best = sol.copy() ; best_key = basin_min
+        basin = basins[-1]
         parent = rng.randrange(len(basin)) ; move = rng.randrange(ad.n_moves)
         sol = basin[parent][0].copy() ; ad.set_rng(sol, rng) ; ad.apply_move(move, sol)
         basin.append((sol, parent, move))
-        if sol.makespan < best.makespan : best = sol.copy() ; since_best = 0
-        else : since_best += 1
+        key = ad.search_key(sol)
+        if key < basin_min :
+            basin_min = key ; since = 0
+            if key < best_key : best = sol.copy() ; best_key = key
+        else :
+            since += 1
     return basins, sources, best
 
 
