@@ -79,6 +79,10 @@ class VRPAdapter(ProblemAdapter) :
     def is_feasible(self, solution : Solution) -> bool :
         return solution.isFeasible()
 
+    def search_key(self, solution : Solution) -> float :
+        # embed_sample stores the total cost as float32 in u[0, 0]
+        return float(np.float32(float(solution.getTotalCost())))
+
     def embed(self, solution : Solution) :
         return embed_sample(solution, problem_type=self.problem_type)
 

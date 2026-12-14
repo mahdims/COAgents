@@ -75,6 +75,11 @@ class ProblemAdapter(abc.ABC) :
         """Sample for one solution: u (search key in u[0, 0], problem features in the
         adapter's slots), v, and the code t. See the Sample contract."""
 
+    def search_key(self, solution) -> float :
+        """The search key of solution, equal to embed(solution).u[0, 0]. Adapters may
+        override it with a cheaper computation that gives the same value."""
+        return float(self.embed(solution).u[0, 0])
+
     @abc.abstractmethod
     def decode(self, code, solution, item_id : typing.Optional[ int ] = None) :
         """Rebuild solution, in place, from a stored code; return it."""
