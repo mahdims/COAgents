@@ -136,6 +136,7 @@ def main():
         if k >= RETRY_LIMIT:
             raise SystemExit(f"idea {a.idea} already used {k} {a.tier} runs (limit {RETRY_LIMIT})")
 
+    harness_commit = git(HARNESS, "rev-parse", "HEAD")
     run_id = datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
     out_dir = os.path.join(a.root, "runs", run_id)
     os.makedirs(out_dir)
@@ -171,7 +172,14 @@ def main():
             print(f"[{k + 1}/{len(jobs)}] {name} {it['stratum']} {it['id'][:8]} rep{rep} "
                   f"{'ok' if ok else 'FAIL'} cpu={r['cpu']:.1f}", file=sys.stderr, flush=True)
 
+    # Any checkout that moved during the batch makes the run void.
+    moved = [n for n in names if arms[n]["kind"] == "coagents" and git(arms[n]["path"], "rev-parse", "HEAD") != arms[n]["commit"]]
+    if git(HARNESS, "rev-parse", "HEAD") != harness_commit:
+        moved.append("harness")
     summary = summarise(results, items, names, a.metric, tier["decides"], a.tier)
+    if moved:
+        for c in summary["comparisons"].values():
+            c["decision"] = f"void: checkout moved during the run ({', '.join(moved)})"
     with open(raw_path, "rb") as f:
         raw_sha = hashlib.sha256(f.read()).hexdigest()
     ledger = {"run_id": run_id, "time": datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z",
@@ -179,7 +187,7 @@ def main():
               "manifest_sha": hashlib.sha256(open(os.path.join(a.root, "sets", a.set, "manifest.json"), "rb").read()).hexdigest(),
               "mode": a.mode, "budget": tier["budget"], "seeds_per_item": tier["seeds"], "salt": a.salt,
               "machine": f"{platform.system()}-{platform.machine()}-{os.cpu_count()}cpu", "workers": a.workers,
-              "harness_commit": git(HARNESS, "rev-parse", "HEAD"),
+              "harness_commit": harness_commit, "void": bool(moved),
               "harness_dirty": bool(git(HARNESS, "status", "--porcelain", "--untracked-files=no")),
               "arms": {n: {k: v for k, v in arms[n].items() if k != "path"} for n in names},
               "metric": a.metric, "rule_version": RULE_VERSION, "wall_s": round(time.time() - t_start, 1),
