@@ -72,6 +72,18 @@ class JSSPAdapter(ProblemAdapter) :
         jobs_ok = all(sorted(row.tolist()) == list(range(self.instance.n)) for row in solution.sequence)
         return ok and jobs_ok
 
+    # Moves of the one-sweep descent used for rollout labels (training/core/rollout.py),
+    # cheapest first. Left out: the long N7 tabu (2), which costs more than the rest of
+    # the sweep together (about 35 ms against 12 ms on 15x15 to 30x20), and the kick (7),
+    # a perturbation.
+    DESCENT_MOVES = (0, 3, 4, 1, 6, 5)
+
+    def descent_moves(self) -> typing.Tuple[ int, ... ] :
+        return self.DESCENT_MOVES
+
+    def cost_scale(self) -> float :
+        return float(self.instance.lower_bound)
+
     def search_key(self, solution : Schedule) -> float :
         # Makespan, with the share of critical operations as a tie-break inside a plateau
         return float(solution.makespan) + 0.5 * float(solution.critical_flags().mean())
