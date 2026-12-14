@@ -3,7 +3,7 @@
 - Id: 0002
 - Date: 2026-12-13
 - Author role: ideator
-- Status: approved (positive control)
+- Status: implemented; T3mac requested (positive control)
 - Axis: time (iterations per CPU-second), judged on quality at a fixed CPU budget
 - Change class: B. It is not output-identical with the released weights, because of the pooling index in `simple_normalized_aggregation` (docs/results/inference-speed.md, finding 1).
 - Layer: core. It changes which part of the search history the move network is given, and uses no problem terms.
@@ -79,4 +79,10 @@ Design section 7.6, metric `gap`, minimum effect 0.15 pp, margin 0.15 pp on `pi`
 - PI: -0.834 pp, CI [-1.254, -0.409].
 - This replicates the control's -0.93 pp.
 
-**T2**: see below once the run is in.
+**T2** (run 20261214T033705Z-220ce6, 2 seeds):
+- Gap: -1.025 pp, 95 % CI [-1.391, -0.669], W/T/L 21/0/3, Wilcoxon p 0.000.
+  - By stratum: cvrp100 -1.472, cvrp50 -0.624, vrptw100 -1.319, vrptw50 -0.683. The direction is the same on all four strata and on both problems.
+- PI: -0.842 pp, CI [-1.131, -0.557].
+- Harness decision: go on.
+
+**Status**: T2 shows the predicted direction (predicted 0.4 to 0.8 pp at T2; measured 1.0 pp). T3mac is requested from the operator.

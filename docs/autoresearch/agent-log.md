@@ -75,3 +75,36 @@ Not carded, for the backlog:
 - **Run times.** A 3-arm T1 (72 runs) took 280 s of wall time with 4 workers on a machine at load 26. A 2-arm T1 should be about 3 min. Every run, including a diagnostic one, is appended to the ledger. I used the idea id `0000-diag` to keep it apart; a `--no-ledger` or diagnostic flag would be cleaner.
 - **`xargs -I{}`** with long command lines failed silently ("command line cannot be assembled") and cost one round. This is my tooling, not the harness.
 - **`T1` budgets and history size.** The inference-speed numbers (5.4x for active-basin, 1,000 iterations) do not transfer to T1 budgets, where history is about 3x shorter. Measured costs in the docs need their budget stated before they are reused.
+
+## 2026-12-13, second session: review verdicts, implementation of 0002 and 0003
+
+### What I did
+
+- Copied the review into the cards: 0001 revise, 0002 go (positive control), 0003 go with revisions.
+- 0002 on `autoresearch/0002-moves-active-basin` (2080f9cc): two lines in `predictMove`, switched on in `solve.py`.
+- 0003 on `autoresearch/0003-pyvrp-penalty-units` (b0754c5a): the load penalty only, scaled by `SCALE_FACTOR`, switched on in `solve.py`. The warm start is affected too.
+- Mechanism checks outside the harness:
+  - 0002: throughput 2.08x to 2.87x (mean 2.5x) more iterations per CPU-second.
+  - 0003: feasible-to-infeasible moves dropped to 0; the improving share rose only at CVRP-50.
+- Harness on the new pin d9670663:
+  - T0 with base, 0002, `ar-ctl-active-basin` and 0003.
+  - T1 and T2 with base, 0002 and 0003.
+
+| | T1 gap | T1 95 % CI | T2 gap | T2 95 % CI | T2 strata |
+|---|---|---|---|---|---|
+| 0002 | -0.868 | [-1.470, -0.267] | -1.025 | [-1.391, -0.669] | 4 of 4 better |
+| 0003 | +0.378 | [-0.085, +0.849] | -0.077 | [-0.299, +0.143] | CVRP worse, VRPTW better |
+
+- I request T3mac for 0002 only. 0003 is rejected in this form and recorded as a class C candidate.
+
+### Friction, second session
+
+- **The T0 repeatability check fails for every arm, base included.** All four arms were flagged on one or both items. The check compares incumbent curves as prefixes, but the harness samples the incumbent file every 0.1 s of wall time, and on a loaded machine different runs see different intermediate incumbents. Identical code and seed can therefore produce curves that are not prefixes of each other. I suspect sampling, not solver nondeterminism: 0002 and the control gave identical per-instance gaps, and my tracer gives identical trajectories. Not verified inside the harness.
+- **The decision text is overwritten by the last arm.** At T0 every comparison's decision read "reject: arm c0003 is not repeatable", even for c0002 and ctl. The loop that marks nondeterminism overwrites all comparisons with the last flagged arm.
+- **Base is not reproducible across batches at T1.** The same solver code and seeds gave different per-instance gaps for base in the first and second T1 runs on 4 of 24 items (for example 3a61cb34: 2.138 vs 1.313; 82ada601: 3.580 vs 1.858; 8e6323a9: 5.563 vs 5.378; edb3cc8e: 5.767 vs 4.899).
+  - The base mean moved from 3.49 to 3.34 pp. The likely cause is where the CPU-time kill lands relative to late improvements.
+  - It means a cached baseline would be wrong, and that pairing by seed controls less than assumed. The CPU-time clock is not enough on its own to make runs repeatable on a loaded Mac.
+- **One `--idea` per batch.** Running two candidates in one batch (as asked, to save time) logs both under one idea id (I used 0002), so the ledger attributes 0003's runs to 0002.
+- **Run times.** The 3-arm T2 took 1625 s (27 min) of wall time with 4 workers; the 3-arm T1 took 282 s; T0 21 s.
+- **Working directory.** The session's working directory was set to the data root for part of this session. I used absolute paths everywhere and read nothing there, but it is an easy way to break the no-read rule by accident.
+- No audit flags were printed for either candidate.
