@@ -336,6 +336,12 @@ def decide(comp, arm, metric, decides, tier_name, flags=()):
     if other and other["hi"] > MARGIN_PP:
         return "reject: other metric worse beyond margin"
     st = tgt["by_stratum"]
+    problems = {k.rstrip("0123456789") for k in st}
+    if problems != {"cvrp", "vrptw"}:
+        return f"inconclusive: holdout covers only {sorted(problems)}; rule 5 needs both problems"
+    for prob in problems:
+        if not any(v < 0 for k, v in st.items() if k.startswith(prob)):
+            return f"reject: no gain on {prob} (rule 5)"
     if sum(v < 0 for v in st.values()) * 2 <= len(st):
         return "reject: gain confined to a minority of strata"
     if flags:
