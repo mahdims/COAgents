@@ -61,3 +61,22 @@ Design section 7.6, metric `gap`, minimum effect 0.15 pp, margin 0.15 pp on `pi`
 - Predict and report throughput (moves per CPU-second) from the tracer. Predicted: about 2.5x.
 - The real test is T2 and T3mac, with the same direction on CVRP and VRPTW.
 - Refuted if the T3mac gap interval does not exclude zero, or if CVRP and VRPTW differ in direction.
+
+## Implementation
+
+- Branch `autoresearch/0002-moves-active-basin`, worktree `ar-0002`, head 2080f9cc, cut from `autoresearch-harness/slice` at d9670663.
+- `HyperHeuristic.moveInputActiveOnly = False` by default. When it is on, `predictMove` calls `history.sample(1)`, which makes `local_area` 0. The candidate's `solve.py` sets it on.
+
+## Results
+
+**Throughput** (tracer, 8 bundled instances, T1 budgets, seed 1): main-loop iterations per CPU-second rose 2.08x to 2.87x, mean 2.5x, as predicted. The move-network call went from 25 to 27 ms to 7.5 to 9 ms at N=50, and from 50 to 60 ms to 11 to 16.5 ms at N=100.
+
+**T0** (run 20261214T033139Z-bf23d9): `c0002` and `ar-ctl-active-basin` printed identical per-instance gaps (819ee297: 3.455, d0b56585: 2.572), so the identity check passes. All arms, base included, were flagged "not repeatable with a fixed seed"; see the agent log.
+
+**T1** (run 20261214T033212Z-06a8f6):
+- Gap: -0.868 pp, 95 % CI [-1.470, -0.267], W/T/L 16/0/8, Wilcoxon p 0.028.
+  - By stratum: cvrp100 -1.166, cvrp50 +0.347, vrptw100 -1.396, vrptw50 -1.255.
+- PI: -0.834 pp, CI [-1.254, -0.409].
+- This replicates the control's -0.93 pp.
+
+**T2**: see below once the run is in.
