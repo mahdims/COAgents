@@ -46,6 +46,7 @@ MIN_EFFECT_PP = 0.15
 MARGIN_PP = 0.15
 MEMORY_MARGIN = 0.05   # non-inferiority on mean peak memory, unless a trade is declared
 RETRY_LIMIT = 3
+WARMUP_S = 20   # untimed warm-up run per arm in wall mode
 # Simplicity (Mahdi, 2026-12-14): performance first, but a small gain does not pay for
 # much added code, and a simplification that loses nothing is a keep.
 SMALL_GAIN_PP = 0.5        # gains below this are "small"
@@ -265,6 +266,13 @@ def main():
                 seed = derive_seed(a.set, it["id"], rep, a.salt + arms[name]["salt"])
                 jobs.append((it, rep, seed, name, budget))
 
+    if a.mode == "wall":
+        # Untimed warm-up: one run per arm on the first item. A cold start on a Fir node
+        # (Python, torch and the checkpoints read from network file systems) took 42 s to
+        # the first incumbent, against about 4 s warm; in wall mode that is budget.
+        with cf.ThreadPoolExecutor(max_workers=a.workers) as ex:
+            list(ex.map(lambda n: runmod.run_one(make_cmd(arms[n], items[0]["problem"]), items[0]["path"], 1,
+                                                 WARMUP_S, "wall", a.scratch), names))
     t_start = time.time()
     raw_path = os.path.join(out_dir, "runs.jsonl")
     results = []
