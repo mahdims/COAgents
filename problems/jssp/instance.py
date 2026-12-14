@@ -48,8 +48,9 @@ class JSSPInstance :
 def generate_taillard(n : int, m : int, seed : int, low : int = 1, high : int = 99) -> JSSPInstance :
     """Random instance in the style of Taillard (1993): uniform integer times in
     [low, high] and a uniformly random machine order per job. Uses NumPy's
-    generator, not Taillard's own LCG, so it does not reproduce the published set."""
-    rng = np.random.default_rng(seed)
+    generator, not Taillard's own LCG, so it does not reproduce the published set.
+    The generator is keyed on (seed, n, m), so sizes that share a seed share no times."""
+    rng = np.random.default_rng([seed, n, m])
     times = rng.integers(low, high + 1, size=(n, m))
     machines = np.stack([rng.permutation(m) for _ in range(n)])
     return JSSPInstance(times, machines, name=f"gen_{n}x{m}_s{seed}")
