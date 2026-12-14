@@ -54,10 +54,13 @@ def arm_info(spec: str, base_commit: str = None):
         path = os.path.abspath(path)
         dirty = git(path, "status", "--porcelain", "--untracked-files=no")
         commit = git(path, "rev-parse", "HEAD")
-        base = base_commit or commit
-        changed = git(path, "diff", "--name-only", base, "HEAD").splitlines()
+        # The candidate's own changes: from where it branched off the baseline to its head.
+        fork = git(path, "merge-base", base_commit, "HEAD") if base_commit else commit
+        changed = git(path, "diff", "--name-only", fork, "HEAD").splitlines()
         touched = [f for f in changed if f.startswith(PROTECTED)]
-        return {"kind": kind, "path": path, "commit": commit, "dirty": bool(dirty), "protected_touched": touched}
+        return {"kind": kind, "path": path, "commit": commit, "dirty": bool(dirty), "protected_touched": touched,
+                "fork_point": fork, "behind_baseline": bool(base_commit) and fork != base_commit,
+                "changed_files": changed}
     if kind in ("hgs", "alns"):
         return {"kind": kind, "path": HARNESS, "commit": git(HARNESS, "rev-parse", "HEAD"), "dirty": False,
                 "protected_touched": []}
