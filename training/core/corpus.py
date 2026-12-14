@@ -7,7 +7,8 @@ instances; each instance holds
 - `references`: the reference solutions as an int32 matrix [K, L] (problem encoding),
 - for every search graph g (group `graphs/<g>`), one row per solution, in creation order:
   `parent` (-1 for a root), `move` (edge type into the node, -1 for a root),
-  `dist` (integer distance to the reference, the problem module's default metric),
+  `dist` (integer distance to the reference, the problem module's default metric; for
+  `rollout` graphs the float64 search key),
   `best_move` (default label, or n_moves when there is none), `solution` int32 [n, L]
   (problem encoding), the attribute `kind` ("moves" or "jump"), and optional `extra/*`
   arrays from which label variants are derived (see the problem module).
@@ -61,8 +62,11 @@ def write_shard(path: str, records: typing.Sequence[InstanceRecord], attrs: typi
             for i, gr in enumerate(rec.graphs):
                 h = gg.create_group(str(i))
                 h.attrs["kind"] = gr.kind
-                for field in ("parent", "move", "dist", "best_move"):
+                for field in ("parent", "move", "best_move"):
                     h.create_dataset(field, data=np.asarray(getattr(gr, field), dtype=np.int32))
+                # integer distances stay int32; float search keys (rollout graphs) keep float64
+                d = np.asarray(gr.dist)
+                h.create_dataset("dist", data=d.astype(np.float64 if d.dtype.kind == "f" else np.int32))
                 h.create_dataset("solution", data=np.asarray(gr.solution, dtype=np.int32), compression="gzip")
                 for k, v in gr.extra.items():
                     h.create_dataset("extra/" + k, data=v, compression="gzip")
