@@ -225,7 +225,8 @@ def main():
         nondet = [d["item"][:8] for d in dups if d["arm"] == n + "#dup" and not same_path(d, results, n)]
         summary["arms"][n]["nondeterministic_items"] = nondet
         if nondet:
-            for c in summary["comparisons"].values():
+            targets = summary["comparisons"].values() if n == names[0] else [summary["comparisons"][n]]
+            for c in targets:
                 c["decision"] = f"reject: arm {n} is not repeatable with a fixed seed ({len(nondet)} items)"
     if moved:
         for c in summary["comparisons"].values():
@@ -249,8 +250,14 @@ def main():
 
 
 def same_path(dup, results, arm):
-    """True if the duplicate's incumbent costs are a prefix of the original's or vice versa."""
+    """True if the two runs agree at every improvement step both observed. Uses the
+    solver's improvement counter "n" when present (polling can skip writes); without
+    it, falls back to comparing the observed cost sequences as prefixes."""
     orig = next(r for r in results if r["arm"] == arm and r["item"] == dup["item"] and r["rep"] == dup["rep"])
+    if all(p.get("n") is not None for p in orig["curve"] + dup["curve"]):
+        x = {p["n"]: round(p["cost"], 6) for p in orig["curve"]}
+        y = {p["n"]: round(p["cost"], 6) for p in dup["curve"]}
+        return all(x[k] == y[k] for k in set(x) & set(y))
     x = [round(p["cost"], 6) for p in orig["curve"]]
     y = [round(p["cost"], 6) for p in dup["curve"]]
     k = min(len(x), len(y))

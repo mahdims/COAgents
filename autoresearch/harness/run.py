@@ -116,10 +116,11 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
         last_sig = sig
         try:
             with open(inc_path) as f:
-                routes = json.load(f)["routes"]
-        except (OSError, ValueError, KeyError):
+                doc = json.load(f)
+            routes = doc["routes"]
+        except (OSError, ValueError, KeyError, TypeError):
             return
-        writes.append((clock, wall_t, cpu_t, routes))
+        writes.append((clock, wall_t, cpu_t, routes, doc.get("n")))
 
     while True:
         time.sleep(POLL)
@@ -163,11 +164,11 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
 
     curve = []
     n_infeasible = 0
-    for (clock, w, c, routes) in writes:
+    for (clock, w, c, routes, n) in writes:
         v = checker.check(inst, _ints(routes))
         if not v.feasible:
             n_infeasible += 1
-        curve.append({"t": round(clock, 3), "cost": v.cost, "feasible": v.feasible})
+        curve.append({"t": round(clock, 3), "cost": v.cost, "feasible": v.feasible, "n": n})
     final = None
     errors = []
     if writes:
