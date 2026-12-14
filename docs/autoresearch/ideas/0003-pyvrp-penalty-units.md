@@ -70,3 +70,40 @@ Design section 7.6, metric `gap`, minimum effect 0.15 pp. This is a routing-spec
 - Mechanism gate before the harness: the share of feasible-to-infeasible moves drops to about 0, and the share of improving moves rises. Refuted if the counter drops but the improving share does not rise.
 - The keep rule is not changed for this card (standard rule 4, majority of strata). A CVRP-only gain may fail rule 4 by design.
 - If the checkpoints were trained on trajectories that had this defect, a neutral result makes this a class C candidate (retrain), not a dead idea.
+
+## Implementation
+
+- Branch `autoresearch/0003-pyvrp-penalty-units`, worktree `ar-0003`, head b0754c5a, cut from `autoresearch-harness/slice` at d9670663.
+- `Solution.pyvrpLoadPenaltyScaled = False` by default. When it is on, `load_penalties = constFeas * SCALE_FACTOR` (1e5) in `_run_node_op` and `_run_route_op`; `tw_penalty` and `dist_penalty` are unchanged.
+- The candidate's `solve.py` sets it before the search, so it also applies to the ALNSLocal warm start.
+- int64 headroom: `constFeas` is 2.4e3 to 1.2e4 on the instances below, so the penalty is at most about 1.2e9 per unit of overload. The overload is at most the total demand, so the penalised cost stays below about 1e13, far under 9.2e18.
+
+## Mechanism gate (8 bundled instances, T1 budgets, seed 1, off vs on)
+
+| Instance | f->i moves off | f->i on | improving share off | improving share on | warm start off | warm start on | final off | final on |
+|---|---|---|---|---|---|---|---|---|
+| CVRP-50 i1 | 102 / 318 | 0 / 279 | 45 % | 47 % | 10.157 | 10.281 | 9.974 | 10.032 |
+| CVRP-50 i2 | 68 / 276 | 0 / 302 | 51 % | 65 % | 11.921 | 12.079 | 11.173 | 11.199 |
+| CVRP-100 i1 | 1 / 258 | 0 / 254 | 45 % | 39 % | 15.208 | 15.373 | 14.540 | 14.648 |
+| CVRP-100 i2 | 0 / 270 | 0 / 296 | 46 % | 40 % | 15.843 | 16.050 | 15.016 | 14.982 |
+| VRPTW-50 i1 | 7 / 278 | 0 / 288 | 43 % | 44 % | 14.771 | 14.771 | 14.264 | 14.422 |
+| VRPTW-50 i2 | 0 / 327 | 0 / 278 | 52 % | 47 % | 14.366 | 14.366 | 14.086 | 14.312 |
+| VRPTW-100 i1 | 0 / 265 | 0 / 235 | 39 % | 41 % | 30.818 | 30.818 | 28.237 | 28.237 |
+| VRPTW-100 i2 | 0 / 294 | 0 / 298 | 42 % | 42 % | 28.931 | 28.931 | 27.468 | 27.468 |
+
+(f->i: moves that turn a feasible solution into an infeasible one.)
+
+- The counter drops to 0 everywhere.
+- The defect is concentrated at CVRP-50: CVRP-100 had almost no infeasible moves. The "about a third of CVRP moves" above holds for CVRP-50 only.
+- Improving share, all CVRP moves pooled: 46.5 % to 48.1 %. It rises at CVRP-50 (45 to 47 %, 51 to 65 %) and falls at CVRP-100 (45 to 39 %, 46 to 40 %), where the defect was absent and the change only moved the trajectory. So the gate is met only weakly.
+- Warm start: with the fix, the warm start is worse on all 4 CVRP instances (+0.8 % to +1.3 % cost) and identical on VRPTW. The weak penalty seems to work as a soft constraint that the warm start profits from.
+
+## Results
+
+**T0** (run 20261214T033139Z-bf23d9): gap identical to base on both VRPTW-50 items.
+
+**T1** (run 20261214T033212Z-06a8f6):
+- Gap: +0.378 pp (worse), 95 % CI [-0.085, +0.849], W/T/L 5/9/10.
+  - By stratum: cvrp100 +0.788, cvrp50 +0.713, vrptw100 +0.381, vrptw50 -0.368.
+- PI: +0.021 pp.
+- The CVRP direction is opposite to the prediction.
