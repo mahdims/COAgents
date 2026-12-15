@@ -85,7 +85,7 @@ Decisions now use generated dev instances (training/jssp/instances.py, seeds 30M
 | joint oracle: 4 nodes x 8 moves | 96 | +0.14 ± 0.23 |
 | descent oracle: moves scored after one descent sweep | 96 | +0.21 ± 0.25 |
 | jump after 3 / 6 / 24 / 48 steps without a basin minimum (core: 12) | 200 each | +0.15 / +0.17 / +0.13 / +0.11, each ± 0.15 |
-| no jumps at all | 150 | +0.14 ± 0.16 |
+| no jumps at all | 200 | +0.41 ± 0.16 |
 | only the long N7 tabu | 200 | +0.61 ± 0.20 |
 | random over the other seven moves | 200 | +2.08 ± 0.26 |
 | one-step move oracle with all its CPU charged | 200 | +0.74 ± 0.17 |
@@ -94,11 +94,27 @@ Random as an anytime curve (63 instance runs, seed 0): 19.04 % at 1 s, 18.54 at 
 
 What this says:
 - The move mix matters a great deal. Without the long tabu the search is 2 points worse, and with only the long tabu it is 0.6 points worse.
-- Beyond that coarse mix, no step-level choice helps: not move, node, both, a two-step label, or jump timing. The oracles see more than any learned controller could, and they are no better than random.
+- Jumping helps (no jumps: 0.4 points worse), but when to jump does not matter between 3 and 48 steps.
+- Beyond that coarse mix, no step-level choice helps: not move, node, both, or a two-step label. The oracles see more than any learned controller could, and they are no better than random.
 - The search is mostly the long tabu: about 70 % of the CPU under random choice and over 90 % under the oracles. That tabu is itself a complete local search.
 - Ten times the CPU (10 s to 100 s) buys 0.43 points. A controller would have to be about three times as CPU-efficient as random to gain 0.3 points at 10 s. None of the oracles comes close.
 
-So, with this move set and budget, job shop shows no learnable headroom for the controller. Plan section 7, step 1, would not pass. The next test splits the long tabu into short segments that keep their tabu state, so that the controller makes the choices the long tabu now makes internally. The test keeps that change only if the floor gets no more than 0.15 points worse.
+So, with this move set and budget, job shop shows no learnable headroom for the controller. Plan section 7, step 1, would not pass.
+
+### Splitting the long tabu does not create fair headroom
+
+The long tabu was also tried in pieces: 50-step segments of one N7 tabu walk that resume their position and tabu list when called again on the schedule they returned. Ten segments in a row reproduce the 500-step walk exactly. The idea was that the controller would then make the choices the long tabu makes internally. On the same 100 instances:
+
+| arm (segmented move set) | runs | difference |
+|---|---|---|
+| random, against random on the default set | 200 | +1.46 ± 0.21 |
+| one-step move oracle (free), against segmented random | 96 | −1.11 ± 0.30 |
+| node oracle (free), against segmented random | 96 | −0.94 ± 0.28 |
+| one-step move oracle (free), against random on the default set | 96 | +0.40 |
+
+The oracles find a lot of headroom over segmented random, but only because segmenting makes random 1.5 points worse. The best oracle on the segmented set is still worse than plain random on the default set. This is headroom made by weakening the floor, so the segmented set was not kept: it fails the gate of being within 0.15 points of the default floor.
+
+**Conclusion.** At a 10 s budget on 15x15 to 30x15 instances, the job shop controller has no learnable headroom over uniform random with a sound move set. As a transfer target for the move network, job shop would measure nothing: every arm of the scorecard would tie with the floor. It remains usable as a target for the search loop and the frozen-generator jump, and possibly at other budgets or with a different move set, but neither is planned here.
 
 ## Not covered
 
