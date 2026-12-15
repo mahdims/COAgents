@@ -2,7 +2,7 @@
 
 Usage (any machine, CPU, one torch thread per process):
     python scripts/fir/equiv_0012.py shadow    --cand <checkout> [--budget 10 20 | --iters N] [--seeds 1 2] [-j 8] <inst>:<cvrp|vrptw> ...
-    python scripts/fir/equiv_0012.py decisions --base <checkout> --cand <checkout> [--iters 600] [--seeds 1 2] [--opt k=v ...] [-j 8] <inst>:<type> ...
+    python scripts/fir/equiv_0012.py decisions --base <checkout> --cand <checkout> [--iters 600] [--seeds 1 2] [--opt k=v ...] [--cand-opt k=v ...] [-j 8] <inst>:<type> ...
     python scripts/fir/equiv_0012.py timing    --cand <checkout> --iters-file caps.json [--repeats 3] [-j 8] <inst>:<type> ...
 
 shadow     Runs the candidate's unmodified solve() (option on) to a CPU budget (--budget for N=50 and
@@ -19,7 +19,7 @@ shadow     Runs the candidate's unmodified solve() (option on) to a CPU budget (
            equals the last basin sliced out of the full sample.
 decisions  Both checkouts to the iteration cap; every history update (parent or -1, move, key) and the
            incumbent compared. Use --opt jumpBasinMean=false for the control (must be identical) and
-           --opt jumpActiveBasin=false to compare the candidate with the option off against base.
+           --cand-opt jumpActiveBasin=false to compare the candidate with the option off against base.
 timing     The candidate with the option off and on, to a per-instance iteration cap (--iters-file:
            {"<instance file name>": cap}), --repeats times each, interleaved. Reports CPU per
            iteration after startup, ms per beam and the jump share of CPU.
@@ -181,6 +181,7 @@ def main():
     ap.add_argument("--iters", type=int, default=0); ap.add_argument("--budget", type=float, nargs=2, default=None)
     ap.add_argument("--iters-file"); ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--seeds", type=int, nargs="+", default=[1, 2]); ap.add_argument("--opt", nargs="*", default=[])
+    ap.add_argument("--cand-opt", nargs="*", default=[], help="decisions: options set on the candidate only")
     ap.add_argument("-j", type=int, default=4); ap.add_argument("--out")
     ap.add_argument("instances", nargs="+", help="path:cvrp or path:vrptw")
     a = ap.parse_args()
@@ -213,7 +214,7 @@ def main():
             for seed in a.seeds:
                 for tag, repo in (("base", a.base), ("cand", a.cand)):
                     out = os.path.join(tmp, f"dec_{tag}_{stratum(inst)}_{os.path.basename(inst)}_{seed}.json")
-                    opts = list(a.opt)
+                    opts = list(a.opt) + (list(a.cand_opt) if tag == "cand" else [])
                     jobs.append(([sys.executable, me, "--worker", "decisions", repo, inst, pt, str(seed), str(a.iters), json.dumps(opts), out], out))
         res = {o: (rc, e) for o, rc, e in run_jobs(jobs, a.j)}
         for inst, pt in specs:
