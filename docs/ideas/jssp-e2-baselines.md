@@ -73,6 +73,33 @@ L2D as a second proposer is deferred. Its greedy schedules are further from opti
 
 Note on instance files: the Taillard files in the SLIM repository differ from JSPLIB's (and Taillard's originals) in 4 to 8 processing times on each of ta01–ta10, all off by one (for example 56 instead of 57). This repository uses JSPLIB's files. SLIM's published results on ta01–ta10 are for its own files.
 
+## Headroom on generated dev instances (shared-modules plan, step 1 of section 7)
+
+Decisions now use generated dev instances (training/jssp/instances.py, seeds 30M and up): 25 each of 15x15, 20x15, 20x20 and 30x15, 2 seeds, 10 CPU s, the kick jump, the core's stagnation rule. Gaps are to the trivial lower bound, so their absolute level means little; the differences are what count. Each row is the paired difference from uniform random, in points of gap (positive = worse), with 95 % intervals clustered by instance. The oracles charge only the CPU of the trial they keep.
+
+| arm | runs | minus random |
+|---|---|---|
+| random again (A/A; same seeds, so only the CPU cutoff differs) | 200 | +0.05 ± 0.02 |
+| one-step move oracle: every move from the node, best kept | 200 | +0.05 ± 0.15 |
+| node oracle: a random move tried on 8 basin nodes | 96 | −0.13 ± 0.24 |
+| joint oracle: 4 nodes x 8 moves | 96 | +0.14 ± 0.23 |
+| descent oracle: moves scored after one descent sweep | 96 | +0.21 ± 0.25 |
+| jump after 3 / 6 / 24 / 48 steps without a basin minimum (core: 12) | 200 each | +0.15 / +0.17 / +0.13 / +0.11, each ± 0.15 |
+| no jumps at all | 150 | +0.14 ± 0.16 |
+| only the long N7 tabu | 200 | +0.61 ± 0.20 |
+| random over the other seven moves | 200 | +2.08 ± 0.26 |
+| one-step move oracle with all its CPU charged | 200 | +0.74 ± 0.17 |
+
+Random as an anytime curve (63 instance runs, seed 0): 19.04 % at 1 s, 18.54 at 2 s, 17.98 at 5 s, 17.85 at 10 s, 17.61 at 30 s, 17.42 at 100 s.
+
+What this says:
+- The move mix matters a great deal. Without the long tabu the search is 2 points worse, and with only the long tabu it is 0.6 points worse.
+- Beyond that coarse mix, no step-level choice helps: not move, node, both, a two-step label, or jump timing. The oracles see more than any learned controller could, and they are no better than random.
+- The search is mostly the long tabu: about 70 % of the CPU under random choice and over 90 % under the oracles. That tabu is itself a complete local search.
+- Ten times the CPU (10 s to 100 s) buys 0.43 points. A controller would have to be about three times as CPU-efficient as random to gain 0.3 points at 10 s. None of the oracles comes close.
+
+So, with this move set and budget, job shop shows no learnable headroom for the controller. Plan section 7, step 1, would not pass. The next test splits the long tabu into short segments that keep their tabu state, so that the controller makes the choices the long tabu now makes internally. The test keeps that change only if the floor gets no more than 0.15 points worse.
+
 ## Not covered
 
 - Larger instances (30x20 and up), longer budgets, more seeds. The machine was heavily loaded during these runs; CPU-time budgets keep that from changing the results much, but wall-clock times are not comparable.
