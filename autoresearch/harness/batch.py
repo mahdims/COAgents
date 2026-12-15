@@ -46,6 +46,7 @@ MIN_EFFECT_PP = 0.15
 MARGIN_PP = 0.15
 MEMORY_MARGIN = 0.05   # non-inferiority on mean peak memory, unless a trade is declared
 RETRY_LIMIT = 3
+WARMUP_S = 90   # untimed warm-up run per arm in wall mode (a cold Fir start took 42 s)
 # Simplicity (Mahdi, 2026-12-14): performance first, but a small gain does not pay for
 # much added code, and a simplification that loses nothing is a keep.
 SMALL_GAIN_PP = 0.5        # gains below this are "small"
@@ -198,8 +199,8 @@ def main():
         if a.mode != "wall":
             raise SystemExit("T3fir runs in wall mode")
         cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-        if a.workers > cores:
-            raise SystemExit(f"T3fir needs one core per worker ({a.workers} workers, {cores} cores)")
+        if a.workers >= cores:
+            raise SystemExit(f"T3fir needs one core per worker plus one for the harness ({a.workers} workers, {cores} cores)")
         if m["selection"].get("kind") != "generated":
             raise SystemExit("T3fir needs a generated holdout set")
     if a.diagnostic and split != "dev":
@@ -265,11 +266,40 @@ def main():
                 seed = derive_seed(a.set, it["id"], rep, a.salt + arms[name]["salt"])
                 jobs.append((it, rep, seed, name, budget))
 
+    if a.mode == "wall":
+        # Untimed warm-up: one run per arm on the first item. A cold start on a Fir node
+        # (Python, torch and the checkpoints read from network file systems) took 42 s to
+        # the first incumbent, against about 4 s warm; in wall mode that is budget.
+        with cf.ThreadPoolExecutor(max_workers=a.workers) as ex:
+            list(ex.map(lambda n: runmod.run_one(make_cmd(arms[n], items[0]["problem"]), items[0]["path"], 1,
+                                                 WARMUP_S, "wall", a.scratch), names))
+    # Wall mode on Linux: each run is pinned to its own core, and the harness keeps the
+    # cores left over. Without pinning, a few runs used more than one core (CPU above wall
+    # by about 3 s), which voided a 2,400-run Fir batch.
+    cores = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
+    pin = a.mode == "wall" and len(cores) > a.workers and shutil.which("taskset")
+    free_cores = None
+    if pin:
+        import queue
+        free_cores = queue.Queue()
+        for c in cores[:a.workers]:
+            free_cores.put(c)
+        os.sched_setaffinity(0, set(cores[a.workers:]))
+
+    def run_pinned(*args):
+        if free_cores is None:
+            return runmod.run_one(*args)
+        c = free_cores.get()
+        try:
+            return runmod.run_one(*args, core=c)
+        finally:
+            free_cores.put(c)
+
     t_start = time.time()
     raw_path = os.path.join(out_dir, "runs.jsonl")
     results = []
     with cf.ThreadPoolExecutor(max_workers=a.workers) as ex, open(raw_path, "w") as raw:
-        futs = {ex.submit(runmod.run_one, make_cmd(arms[name], it["problem"]), it["path"], seed, budget,
+        futs = {ex.submit(run_pinned, make_cmd(arms[name], it["problem"]), it["path"], seed, budget,
                           a.mode, a.scratch): (it, rep, seed, name, budget) for (it, rep, seed, name, budget) in jobs}
         for k, fut in enumerate(cf.as_completed(futs)):
             it, rep, seed, name, budget = futs[fut]
@@ -332,7 +362,7 @@ def main():
               "manifest_sha": hashlib.sha256(open(os.path.join(a.root, "sets", a.set, "manifest.json"), "rb").read()).hexdigest(),
               "mode": a.mode, "budget": tier["budget"], "seeds_per_item": tier["seeds"], "salt": a.salt,
               "machine": f"{platform.system()}-{platform.machine()}-{os.cpu_count()}cpu", "workers": a.workers,
-              "harness_commit": harness_commit, "void": bool(moved),
+              "harness_commit": harness_commit, "pinned_cores": bool(pin), "void": bool(moved),
               "harness_dirty": bool(git(HARNESS, "status", "--porcelain", "--untracked-files=no")),
               "arms": {n: {k: v for k, v in arms[n].items() if k not in ("path", "run_path")} for n in names},
               "metric": a.metric, "rule_version": RULE_VERSION, "wall_s": round(time.time() - t_start, 1),
