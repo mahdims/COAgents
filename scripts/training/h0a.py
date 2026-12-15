@@ -51,6 +51,8 @@ def main():
     p.add_argument("--candidates", type=int, default=4, help="oracles: lowest-key solutions examined")
     p.add_argument("--free-wall-factor", type=float, default=30.0,
                    help="free oracles: stop at this multiple of the budget in wall time (recorded as capped)")
+    p.add_argument("--charge-ms", type=float, default=0.0, help="free oracles: ms charged per decision")
+    p.add_argument("--top-k", type=int, default=1, help="oracles: uniform pick among the top k pairs")
     p.add_argument("--out", required=True)
     a = p.parse_args()
 
@@ -104,6 +106,8 @@ def main():
             alg.stallPolicy = a.arm.replace("_free", "").replace("_gate", "")
             alg.stallGate = "_gate" in a.arm
             alg.stallFree = a.arm.endswith("_free")
+            alg.stallCharge = a.charge_ms / 1000.
+            alg.stallTopK = a.top_k
             alg.stallCandidates = a.candidates
         return alg
 
@@ -127,7 +131,7 @@ def main():
             alg.solve(verbose=False)
         cost = alg.best.getTotalCost()
         st = getattr(alg, "stall", None)
-        rec = {"id": it["id"], "stratum": it.get("stratum"), "problem": problem, "n": it["n"], "arm": a.arm,
+        rec = {"id": it["id"], "stratum": it.get("stratum"), "problem": problem, "n": it["n"], "arm": a.arm + (f"_c{a.charge_ms:g}" if a.charge_ms else "") + (f"_top{a.top_k}" if a.top_k > 1 else ""),
                "cost": cost, "ref": it["ref"], "gap_pp": 100. * (cost - it["ref"]) / it["ref"],
                "feasible": bool(alg.best.isFeasible()), "iters": alg.iter, "budget": budget,
                "wall": round(time.time() - t0, 2), "cpu": round(time.process_time() - c0, 2), "seed": seed,
