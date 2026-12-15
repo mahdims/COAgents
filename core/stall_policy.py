@@ -140,7 +140,7 @@ class StallPolicy:
         np.random.set_state(state)
         self.lookahead_seconds += dt
         if self.free:
-            self.free_seconds += max(0.0, dt - self.charge)
+            self.free_seconds += dt - self.charge   # may go negative: the charge is paid even on cache hits
         if self.top_k > 1 and scored:
             scored.sort(key=lambda x: x[0])
             best = scored[rng.randrange(min(self.top_k, len(scored)))]
