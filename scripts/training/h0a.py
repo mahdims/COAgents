@@ -12,6 +12,7 @@ Arms:
   oracle_sweep     descend3, then the best (solution, move) by move + one sweep (K lowest-key solutions)
   oracle_full      the same with move + full descent
   <oracle>_free    the oracle's lookahead time is kept off the clock
+  learned          descend3, then at stalls the pair with the highest move-network score (--moves)
   <oracle>_gate    the oracle acts only when predicted to beat the basin's best, else jumps at once
 
   python scripts/training/h0a.py --set ~/scratch/autoresearch-data/sets/gval1 --arm random_best \
@@ -32,7 +33,7 @@ sys.path[:0] = [REPO, os.path.join(REPO, "core"), os.path.join(REPO, "problems",
                 os.path.join(REPO, "problems", "vrp", "heuristics"), os.path.join(REPO, "model")]
 
 ARMS = ("nonet", "network", "random_best", "oracle_sweep", "oracle_full", "oracle_sweep_free", "oracle_full_free",
-        "oracle_sweep_gate", "oracle_full_gate", "oracle_sweep_gate_free", "oracle_full_gate_free")
+        "oracle_sweep_gate", "oracle_full_gate", "oracle_sweep_gate_free", "oracle_full_gate_free", "learned")
 
 
 def item_seed(set_name: str, item_id: str) -> int:
@@ -53,6 +54,7 @@ def main():
                    help="free oracles: stop at this multiple of the budget in wall time (recorded as capped)")
     p.add_argument("--charge-ms", type=float, default=0.0, help="free oracles: ms charged per decision")
     p.add_argument("--top-k", type=int, default=1, help="oracles: uniform pick among the top k pairs")
+    p.add_argument("--moves", default="released", help="moves checkpoint (.pth or directory) for network/learned arms")
     p.add_argument("--out", required=True)
     a = p.parse_args()
 
@@ -78,7 +80,10 @@ def main():
     def net(kind, problem):
         if (kind, problem) not in nets:
             m = models.build(kind, problem)
-            checkpoint.load(models.released_checkpoint(kind, problem), m, weights_only=True)
+            path = models.released_checkpoint(kind, problem)
+            if kind == "moves" and a.moves != "released":
+                path = checkpoint.latest(a.moves) if os.path.isdir(a.moves) else a.moves
+            checkpoint.load(path, m, weights_only=True)
             if kind == "moves":
                 m.loss_solutions = False ; m.loss_heuristics = False
             m.eval()

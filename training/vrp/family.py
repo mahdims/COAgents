@@ -29,10 +29,12 @@ def add_gen_args(p) -> None:
     p.add_argument("--alns-runs", type=int, default=8)
     p.add_argument("--alns-iters", type=int, default=64)
     p.add_argument("--k-refs", type=int, default=4, help="references per instance for the jump target (training uses K=1 unless asked)")
-    p.add_argument("--kinds", default="moves,jump", help="any of moves, jump, rollout")
+    p.add_argument("--kinds", default="moves,jump", help="any of moves, jump, rollout, stall")
     p.add_argument("--rollout-per-gap", type=int, default=2, help="rollout states per perturbation gap")
     p.add_argument("--rollout-warm-starts", type=int, default=2, help="rollout states from the warm start")
     p.add_argument("--rollout-expand", type=int, default=3, help="solutions labelled per rollout state")
+    p.add_argument("--stall-seconds", type=float, default=20.0, help="stall: solver time per instance (lookahead free)")
+    p.add_argument("--stall-states", type=int, default=8, help="stall: states kept per instance")
 
 
 def instance_name(problem: str, a, seed: int) -> str:
@@ -70,10 +72,41 @@ def make_record(a, ad: VRPAdapter, seed: int, name: str, banned=frozenset()) -> 
                                               a.rollout_warm_starts, expand=a.rollout_expand)
         meta.update(rollout_generator=rollout.GENERATOR_VERSION, rollout_seconds=round(time.time() - tr, 1),
                     descent=str(rollout.descent_spec(ro.adapter)))
+    if "stall" in kinds:
+        from training.core import rollout
+        from training.vrp import psg_stall
+        nets = _released_nets(a.problem)
+        tr = time.time()
+        graphs += psg_stall.stall_states(inst, a.problem, seed % (2 ** 31), nets[0], nets[1], a.stall_seconds,
+                                         a.stall_states, expand=a.rollout_expand)
+        from training.vrp.rollout_adapter import RolloutVRPAdapter
+        meta.update(rollout_generator=rollout.GENERATOR_VERSION, stall_seconds=round(time.time() - tr, 1),
+                    descent=str(rollout.descent_spec(RolloutVRPAdapter(inst, a.problem))))
     meta["seconds"] = round(time.time() - ti, 1)
     print(f"{name}: {len(graphs)} graphs, {sum(len(g) for g in graphs)} nodes, {len(refs)} refs, "
           f"{meta['seconds']} s", flush=True)
     return corpus.InstanceRecord(name, payload, refs, graphs, meta)
+
+
+_NETS = {}
+
+
+def _released_nets(problem: str):
+    """Released moves and jump networks, deployed on CPU (the stall solver needs both)."""
+    if problem not in _NETS:
+        from inferance import deploy_model
+        from training import models
+        from training.core import checkpoint
+        out = []
+        for kind in ("moves", "jump"):
+            m = models.build(kind, problem)
+            checkpoint.load(models.released_checkpoint(kind, problem), m, weights_only=True)
+            if kind == "moves":
+                m.loss_solutions = False ; m.loss_heuristics = False
+            m.eval()
+            out.append(deploy_model(m, device_id=-1))
+        _NETS[problem] = tuple(out)
+    return _NETS[problem]
 
 
 def model_dims(problem: str) -> dict:

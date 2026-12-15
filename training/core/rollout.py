@@ -32,8 +32,12 @@ import numpy as np
 
 from training.core.corpus import Graph
 
-GENERATOR_VERSION = "rollout-1"
+GENERATOR_VERSION = "rollout-2"   # 2: label_rule ("stall" states)
 SOURCES = ("jump_landing", "sweep_end", "warm_start", "perturbed_reference")
+# How best_moves picks a label: "improve" (strictly below the sweep alone; the default when a graph
+# has no label_rule) or "stall" (the lowest key after move and sweep among all changed moves, as
+# the H0(a) oracle chooses at a stall).
+LABEL_RULES = ("improve", "stall")
 
 
 def move_seed(code: np.ndarray, move_id: int) -> int:
@@ -160,13 +164,17 @@ def basin_leave_labels(keys: np.ndarray, basin_final_min: typing.Optional[float]
 
 def best_moves(extra, dist, n_moves: int) -> typing.Tuple[np.ndarray, np.ndarray]:
     """Per expanded solution, the move whose result plus one sweep is strictly lower than the sweep
-    alone (a no-op move ties with the sweep and never counts), changed moves only; ties go to the
+    alone (a no-op move ties with the sweep and never counts), changed moves only (with label rule
+    "stall": the lowest of all changed moves); ties go to the
     move with the smallest stored seed, which is a fixed pseudo-random order per solution.
     n_moves where no move qualifies or the solution is not expanded. Returns (move, its key)."""
     after, changed = extra["key_after_descent"], extra["changed"].astype(bool)
     expanded = extra["expanded"].astype(bool)
     sweep = extra.get("key_after_sweep")
     bar = np.asarray(dist, np.float64) if sweep is None else np.where(np.isnan(sweep), np.inf, sweep)
+    rule = extra.get("label_rule")
+    if rule is not None and int(np.asarray(rule).reshape(-1)[0]) == LABEL_RULES.index("stall"):
+        bar = np.full(len(bar), np.inf)   # at a stall the choice is among all changed moves
     ok = changed & ~np.isnan(after) & (after < bar[:, None]) & expanded[:, None]
     val = np.where(ok, after, np.inf)
     vmin = val.min(axis=1)
@@ -201,13 +209,14 @@ def expansion_set(parent: np.ndarray, keys: np.ndarray, expand: int) -> typing.S
 
 def label_state(ro: Rollout, st: State, rng: random.Random, expand: int = 3,
                 basin_final_min: typing.Optional[float] = None,
-                final_min_position: typing.Optional[int] = None) -> Graph:
+                final_min_position: typing.Optional[int] = None,
+                chosen: typing.Optional[typing.Set[int]] = None, label_rule: str = "improve") -> Graph:
     """Expand a connected set of about `expand` solutions (see expansion_set) and return the
     corpus graph. Unexpanded rows keep NaN / False / -1 labels; `expanded` says which."""
     n, nm = len(st.solutions), ro.n_moves
     keys = np.array([ro.key(s) for s in st.solutions])
     codes = np.stack([ro.code(s) for s in st.solutions])
-    chosen = expansion_set(st.parent, keys, expand)
+    chosen = expansion_set(st.parent, keys, expand) if chosen is None else set(chosen)
     ex = {k: np.full((n, nm), v, dtype=d) for k, v, d in
           (("changed", False, bool), ("key_after_move", np.nan, np.float64),
            ("key_after_descent", np.nan, np.float64), ("price", np.nan, np.float64), ("seed", -1, np.int64))}
@@ -219,12 +228,13 @@ def label_state(ro: Rollout, st: State, rng: random.Random, expand: int = 3,
             ex[k][i] = v
     expanded = np.zeros(n, bool)
     expanded[list(chosen)] = True
-    best_move = best_moves(dict(ex, expanded=expanded, key_after_sweep=sweep), keys, nm)[0]
+    rule = np.array([LABEL_RULES.index(label_rule)], np.int8)
+    best_move = best_moves(dict(ex, expanded=expanded, key_after_sweep=sweep, label_rule=rule), keys, nm)[0]
     final_min, to_min = basin_leave_labels(keys, basin_final_min, final_min_position)
     extra = dict(ex, expanded=expanded, key_after_sweep=sweep, moves_to_basin_min=to_min,
                  basin_final_min=np.array([final_min]), incumbent_key=np.array([st.incumbent_key]),
                  cost_scale=np.array([ro.cost_scale]), run_id=np.array([st.run_id], np.int64),
                  position=np.array([st.position], np.int64),
-                 source=np.array([SOURCES.index(st.source)], np.int8))
+                 source=np.array([SOURCES.index(st.source)], np.int8), label_rule=rule)
     return Graph("rollout", np.asarray(st.parent, np.int64), np.asarray(st.move, np.int64), keys,
                  best_move, codes.astype(np.int32), extra)

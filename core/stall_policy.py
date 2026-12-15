@@ -10,6 +10,8 @@ same in every arm, so the arms differ only in the choice of (solution, move):
                   the pair with the lowest key after the move plus one sweep
     oracle_full   the same, with the move followed by sweeps until none improves (the
                   longer-horizon oracle)
+    learned       among the same candidates, the pair with the highest score of a scorer
+                  (the solver's move network on the active basin: node x move), card M6a
 
 With gate, an oracle acts only where its best pair is predicted to beat the basin's best key,
 and otherwise leaves the basin at once.
@@ -27,7 +29,7 @@ import numpy as np
 
 from training.core import rollout
 
-POLICIES = ("network", "random_best", "oracle_sweep", "oracle_full")
+POLICIES = ("network", "random_best", "oracle_sweep", "oracle_full", "learned")
 
 
 class StallPolicy:
@@ -42,6 +44,8 @@ class StallPolicy:
         # (a forward pass), and a uniform pick among the top_k pairs by lookahead key
         self.charge = 0.0
         self.top_k = 1
+        self.scorer = None               # learned: callable() -> [basin size, n_moves] scores
+        self.snapshot = None             # optional callable(keys) called before each decision
         self.ro = rollout.Rollout(adapter)
         self.tried: typing.Set[typing.Tuple[int, int]] = set()
         self.cache: typing.Dict[typing.Tuple[int, int], typing.Tuple[float, float]] = {}
@@ -110,6 +114,16 @@ class StallPolicy:
         order = np.argsort(keys, kind="stable")
         self.decisions += 1
         self.predicted = None
+        if self.snapshot is not None:
+            self.snapshot(keys)
+        if self.name == "learned":
+            scores = np.asarray(self.scorer(), dtype=np.float64)
+            best = None
+            for i in order[: self.k]:
+                for m in range(n_moves):
+                    if (int(i), m) not in self.tried and (best is None or scores[i, m] > best[0]):
+                        best = (scores[i, m], int(i), m)
+            return None if best is None else best[1:]
         if self.name == "random_best":
             for i in order:
                 untried = [m for m in range(n_moves) if (int(i), m) not in self.tried]

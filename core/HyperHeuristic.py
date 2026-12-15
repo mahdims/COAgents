@@ -89,6 +89,7 @@ class HyperHeuristic(Algorithm):
         self.stallGate = False        # oracles: act only when predicted to beat the basin's best
         self.stallCharge = 0.0        # free oracles: seconds still charged per decision
         self.stallTopK = 1            # oracles: uniform pick among this many best pairs
+        self.stallSnapshot = None     # optional callable(keys) before each stall decision (corpus generation)
         self.stallWallLimit = float('inf') # free oracles: stop at this wall time anyway
         self.stallCapped = False
         self.focusePeriod  = 2
@@ -413,6 +414,17 @@ class HyperHeuristic(Algorithm):
         self.stall.tried.add((node, move))
         return (local_area, local_area + node, move)
 
+    def stallScores(self) -> np.ndarray :
+        """Move-network scores node x move for the active basin (policy 'learned')."""
+        s = self.history[-1]
+        n = int(s.n[0])
+        e = s.e.copy()
+        active = Sample(n=s.n.copy(), m=s.m.copy(), l=np.array([int(np.asarray(s.l).reshape(-1)[0])]), s=self.adapter.n_moves,
+                        u_dim=s.u_dim, v_dim=s.v_dim, u=s.u.copy(), v=s.v.copy(), e=e,
+                        i_ptr=None, n_arr=None, g_dst=None, m_bst=None, t=None)
+        o = model_inference([active,], self.model, device_ids=[self.device_id,])[0]
+        return o[:n, np.newaxis] * o[n:].reshape(n, -1)
+
     def stallStep(self, parent : int, move : int, sol) :
         """Apply the chosen move with its rollout seed, store it, then sweep once (the same in
         every diagnostic arm) and store the kept steps as a chain below it."""
@@ -503,6 +515,9 @@ class HyperHeuristic(Algorithm):
             from stall_policy import StallPolicy
             self.stall = StallPolicy(self.adapter, self.stallPolicy, self.stallCandidates, self.stallFree, self.stallGate)
             self.stall.charge = self.stallCharge ; self.stall.top_k = self.stallTopK
+            self.stall.snapshot = self.stallSnapshot
+            if self.stallPolicy == "learned" :
+                self.stall.scorer = self.stallScores
         clockEveryIter = self.descendRootSweeps > 0 or self.stall is not None
         while not self.stoppingCriteriaMet():
             self.iter += 1
