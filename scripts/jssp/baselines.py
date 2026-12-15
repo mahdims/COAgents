@@ -12,6 +12,7 @@ result to the basin. Controllers differ only in how they pick the move:
                CPU second of each move, with a floor
     bandit     UCB1 on the same reward
     only:<k>   move k alone (each move's own strength)
+    random-no:<k>  uniform over the moves other than k
     oracle     one-step oracle: applies every move to the node and keeps the
                best result (ties at random); all calls count against the budget
     oracle-free  the same, but only the kept move's CPU counts: an upper bound
@@ -70,7 +71,8 @@ BASIN_CAP  = 96   # the core's basin size cap
 LOOP = "basin-min"
 def loop_label() -> str :
     # The stagnation threshold is part of the rule when it is not the core's 12
-    return LOOP if STAGNATION == 12 else f"{LOOP}-s{STAGNATION}"
+    label = LOOP if STAGNATION == 12 else f"{LOOP}-s{STAGNATION}"
+    return label if BASIN_CAP == 96 else f"{label}-cap{BASIN_CAP}"
 
 
 ORACLES = ("oracle", "oracle-free", "node-oracle", "joint-oracle", "descent-oracle")
@@ -84,6 +86,9 @@ class Controller :
     def pick(self) -> int :
         if self.kind.startswith("only:") : return int(self.kind.split(":")[1])
         if self.kind in ("random", "oracle", "oracle-free") : return self.rng.randrange(self.n)
+        if self.kind.startswith("random-no:") :
+            left = [k for k in range(self.n) if k != int(self.kind.split(":")[1])]
+            return left[self.rng.randrange(len(left))]
         untried = np.flatnonzero(self.count == 0)
         if len(untried) : return int(untried[0])
         mean = self.reward / self.count
@@ -186,7 +191,7 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
 
 def cmd_run(a) -> None :
     kinds = a.controllers or (["random", "roulette", "bandit"] + [f"only:{k}" for k in range(len(MOVE_NAMES))])
-    valid = {"random", "roulette", "bandit"} | set(ORACLES) | {f"only:{k}" for k in range(len(MOVE_NAMES))}
+    valid = {"random", "roulette", "bandit"} | set(ORACLES) | {f"random-no:{k}" for k in range(len(MOVE_NAMES))} | {f"only:{k}" for k in range(len(MOVE_NAMES))}
     unknown = [k for k in kinds if k not in valid]
     if unknown :
         sys.exit(f"unknown controllers {unknown}; choose from {sorted(valid)}")
@@ -257,7 +262,8 @@ if __name__ == "__main__" :
     r.add_argument("--jump", choices=("kick", "slim"), default="kick")
     r.add_argument("--slim-k", type=int, default=16, help="proposals per SLIM jump")
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+")
+    r.add_argument("--basin-cap", type=int, default=BASIN_CAP, help="basin size that forces a jump")
     r.add_argument("--stagnation", type=int, default=STAGNATION, help="steps without a new basin minimum before a jump")
     a = p.parse_args()
-    if a.cmd == "run" : STAGNATION = a.stagnation
+    if a.cmd == "run" : (STAGNATION, BASIN_CAP) = (a.stagnation, a.basin_cap)
     cmd_run(a) if a.cmd == "run" else cmd_report(a)
