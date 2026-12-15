@@ -396,14 +396,23 @@ class HyperHeuristic(Algorithm):
         self.stall.apply(sol, move)
         key_move = self.searchKey(sol)
         self.history.update(parent, move, self.adapter.embed(sol))
-        key = key_move
-        if self.history[-1].n[0] < self.history.MAX_SOLUTIONS :
-            for (m, trial, key) in self.stall.sweep_chain(sol) :
+        key = self.stallDescend(sol, key_move)
+        self.stall.check(key_move, key)
+
+    def stallDescend(self, sol, key : float) -> float :
+        """Sweep from sol (the basin's newest solution) until a sweep makes no improvement, so
+        the next decision is taken at a stall; kept steps are stored as a chain. Returns the
+        last key."""
+        steps = True
+        while steps and self.history[-1].n[0] < self.history.MAX_SOLUTIONS :
+            steps = self.stall.sweep_chain(sol)
+            for (m, trial, key) in steps :
                 self.history.update(int(self.history[-1].n[0]) - 1, m, self.adapter.embed(trial))
-                self.stall.ro.release(trial)
                 if self.history[-1].n[0] >= self.history.MAX_SOLUTIONS :
                     break
-        self.stall.check(key_move, key)
+            if steps :
+                sol = steps[-1][1]
+        return key
 
     def accept(self, current, tmp):
         
@@ -480,6 +489,8 @@ class HyperHeuristic(Algorithm):
                 if time.time() - start_time > self.stallWallLimit :
                     self.stallCapped = True
                     break
+                if self.stoppingCriteriaMet() :
+                    break
 
             # Heat-map agents
             if no_update >= 12 or self.history[-1].n == self.history.MAX_SOLUTIONS : # Apply heat-map
@@ -501,6 +512,15 @@ class HyperHeuristic(Algorithm):
                             last = self.history[-1].n[0] - 1
                             self.bestValue = self.history.get_cost(len(self.history) - 1)[last] ; self.bestRoute = self.history.get_route(len(self.history) - 1, last)
                 if self.stall is not None :
+                    # the first decision of the basin must also come at a stall
+                    last = int(self.history[-1].n[0]) - 1
+                    end = self.history.get_solution(len(self.history) - 1, last, self.adapter.new_solution(self.rand))
+                    key = self.stallDescend(end, self.history.get_cost(len(self.history) - 1)[last])
+                    if key < local_minimums[-1] :
+                        local_minimums[-1] = key
+                        if key < self.bestValue :
+                            last = self.history[-1].n[0] - 1
+                            self.bestValue = self.history.get_cost(len(self.history) - 1)[last] ; self.bestRoute = self.history.get_route(len(self.history) - 1, last)
                     self.stall.new_basin()
                 no_update = float('inf') if noNetwork else 0
                 no_jumps += 1
