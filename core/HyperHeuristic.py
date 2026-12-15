@@ -98,6 +98,10 @@ class HyperHeuristic(Algorithm):
         # were 1.8x faster on GPU (docs/results/inference-speed.md). False gives the released
         # behaviour, where the whole history is fed in.
         self.activeBasinOnly = True
+        # Call the move network only on a fresh node: at a basin start and after a move that
+        # improved on its parent. After a failed move, take a random untried move on the
+        # lowest-cost live solution instead (autoresearch card 0009). 0 gives the old behaviour.
+        self.moveFreshOnly = 1
         self.model     = model
         self.E2E_model = modelE2E
         self.problem_type = problem_type
@@ -334,6 +338,22 @@ class HyperHeuristic(Algorithm):
         return (local_area, selected_node, selected_move)
 
 
+    # Random untried move on the lowest-cost live solution of the active basin, without the
+    # network; the same masks as predictMove. Returns (-1, -1, -1) if no move is left.
+    def lowestNodeRandomMove(self) -> typing.Tuple[ int, int, int ] :
+        local_area = sum(int(s.n[0]) for s in self.history[:-1])
+        cost = self.history.get_cost(len(self.history) - 1)
+        legal = np.ones((cost.size, self.adapter.n_moves), dtype=bool)
+        edges = self.history[-1].e
+        legal[edges[:, 0], edges[:, 2]] = False
+        legal[edges[cost[edges[:, 0]] <= cost[edges[:, 1]], 1], :] = False
+        live = np.flatnonzero(legal.any(axis=1))
+        if live.size == 0 :
+            return (-1, -1, -1)
+        node = int(live[np.argmin(cost[live])])
+        moves = np.flatnonzero(legal[node])
+        return (local_area, local_area + node, int(moves[self.rand.randrange(moves.size)]))
+
     def predictNextHeuristic(self):
         return self.selectedMove
     
@@ -472,6 +492,7 @@ class HyperHeuristic(Algorithm):
         indx_min = np.argmin(self.history.get_cost(len(self.history) - 1))
         self.bestValue = self.history.get_cost(len(self.history) - 1)[indx_min] ; self.bestRoute = self.history.get_route(len(self.history) - 1, indx_min) # ToDo: save best solution in the history
         local_minimums = [self.bestValue,]
+        fresh = True
         noNetwork = self.descendRootNoNetwork and self.descendRootSweeps > 0
         if noNetwork :
             no_update = float('inf') # no network moves: leave the warm-start basin at once
@@ -525,11 +546,14 @@ class HyperHeuristic(Algorithm):
                     self.stall.new_basin()
                 no_update = float('inf') if noNetwork else 0
                 no_jumps += 1
+                fresh = True
             # Hyper-heuristic agent
             else                                                                      : # Apply move
                 # Construct the solution
                 if self.stall is not None :
                     (local_area, predictedNode, predictedMove) = self.stallChoice()
+                elif self.moveFreshOnly and not fresh :
+                    (local_area, predictedNode, predictedMove) = self.lowestNodeRandomMove()
                 else :
                     (local_area, predictedNode, predictedMove) = self.predictMove(type="PSG2")
                 if local_area == -1 and predictedNode == -1 and predictedMove == -1 :
@@ -550,6 +574,7 @@ class HyperHeuristic(Algorithm):
                 # Get the cost and classify it
                 costs = self.history.get_cost(len(self.history) - 1)
                 (parent_cost, current_cost) = (costs[predictedNode - local_area], costs[-1])
+                fresh = current_cost < parent_cost
                 if current_cost < local_minimums[-1] :
                     no_update = 0
                     local_minimums[-1] = current_cost
