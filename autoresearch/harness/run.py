@@ -264,9 +264,11 @@ def run_one(cmd_fn: typing.Callable[[str, str, int, float], typing.List[str]], i
 
     while True:
         time.sleep(POLL)
-        wall = time.monotonic() - t0
         procs = _tree(ps)
         c, rss, th = _usage(procs)
+        # Read the clock after the CPU sample: on a loaded harness the sample can take
+        # seconds, and a clock read before it made CPU look larger than wall time.
+        wall = time.monotonic() - t0
         cpu = max(cpu, c)
         peak_rss = max(peak_rss, rss)
         max_threads = max(max_threads, th)
