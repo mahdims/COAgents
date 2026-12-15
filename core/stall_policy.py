@@ -11,6 +11,9 @@ same in every arm, so the arms differ only in the choice of (solution, move):
     oracle_full   the same, with the move followed by sweeps until none improves (the
                   longer-horizon oracle)
 
+With gate, an oracle acts only where its best pair is predicted to beat the basin's best key,
+and otherwise leaves the basin at once.
+
 Moves run with the seed of (solution code, move id), in the lookahead and in the solver alike
 (training/core/rollout.py), so the oracle's prediction is what the solver gets. Lookahead
 results are cached per (basin index, move) for the basin's life. Their wall time can be left
@@ -28,9 +31,13 @@ POLICIES = ("network", "random_best", "oracle_sweep", "oracle_full")
 
 
 class StallPolicy:
-    def __init__(self, adapter, name: str, candidates: int = 4, free: bool = False):
+    def __init__(self, adapter, name: str, candidates: int = 4, free: bool = False, gate: bool = False):
         assert name in POLICIES, name
         self.name, self.k, self.free = name, int(candidates), bool(free)
+        # gate (oracles): act only when the predicted key beats the basin's best; otherwise
+        # return None, so the solver leaves the basin at once (separates move choice from leave timing)
+        self.gate = bool(gate)
+        self.gated = 0
         self.ro = rollout.Rollout(adapter)
         self.tried: typing.Set[typing.Tuple[int, int]] = set()
         self.cache: typing.Dict[typing.Tuple[int, int], typing.Tuple[float, float]] = {}
@@ -129,6 +136,9 @@ class StallPolicy:
         if self.free:
             self.free_seconds += dt
         if best is None:
+            return None
+        if self.gate and not best[0] < float(np.min(keys)):
+            self.gated += 1
             return None
         self.predicted = (best[1], best[0])
         return best[2], best[3]

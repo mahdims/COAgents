@@ -12,6 +12,7 @@ Arms:
   oracle_sweep     descend3, then the best (solution, move) by move + one sweep (K lowest-key solutions)
   oracle_full      the same with move + full descent
   <oracle>_free    the oracle's lookahead time is kept off the clock
+  <oracle>_gate    the oracle acts only when predicted to beat the basin's best, else jumps at once
 
   python scripts/training/h0a.py --set ~/scratch/autoresearch-data/sets/gval1 --arm random_best \
       --start 0 --count 10 --out h0a/random_best_0.jsonl
@@ -30,7 +31,8 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [REPO, os.path.join(REPO, "core"), os.path.join(REPO, "problems", "vrp"),
                 os.path.join(REPO, "problems", "vrp", "heuristics"), os.path.join(REPO, "model")]
 
-ARMS = ("nonet", "network", "random_best", "oracle_sweep", "oracle_full", "oracle_sweep_free", "oracle_full_free")
+ARMS = ("nonet", "network", "random_best", "oracle_sweep", "oracle_full", "oracle_sweep_free", "oracle_full_free",
+        "oracle_sweep_gate", "oracle_full_gate", "oracle_sweep_gate_free", "oracle_full_gate_free")
 
 
 def item_seed(set_name: str, item_id: str) -> int:
@@ -99,7 +101,8 @@ def main():
         alg.descendRootSweeps = a.descend_sweeps
         alg.descendRootNoNetwork = a.arm == "nonet"
         if a.arm not in ("nonet", "network"):
-            alg.stallPolicy = a.arm.replace("_free", "")
+            alg.stallPolicy = a.arm.replace("_free", "").replace("_gate", "")
+            alg.stallGate = "_gate" in a.arm
             alg.stallFree = a.arm.endswith("_free")
             alg.stallCandidates = a.candidates
         return alg
@@ -131,7 +134,7 @@ def main():
                "decisions": st.decisions if st else None,
                "lookahead_s": round(st.lookahead_seconds, 2) if st else None,
                "free_s": round(st.free_seconds, 2) if st else None,
-               "mismatches": st.mismatches if st else None, "hits": st.hits if st else None,
+               "gated": st.gated if st else None, "mismatches": st.mismatches if st else None, "hits": st.hits if st else None,
                "capped": bool(getattr(alg, "stallCapped", False))}
         print(json.dumps(rec), flush=True)
         with open(a.out, "a") as f:

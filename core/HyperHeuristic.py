@@ -86,6 +86,7 @@ class HyperHeuristic(Algorithm):
         self.stallPolicy = "network"
         self.stallCandidates = 4      # oracles: lowest-key solutions of the basin they look at
         self.stallFree = False        # oracles: keep their lookahead time off the clock
+        self.stallGate = False        # oracles: act only when predicted to beat the basin's best
         self.stallWallLimit = float('inf') # free oracles: stop at this wall time anyway
         self.stallCapped = False
         self.focusePeriod  = 2
@@ -477,7 +478,7 @@ class HyperHeuristic(Algorithm):
         self.stall = None
         if self.stallPolicy != "network" :
             from stall_policy import StallPolicy
-            self.stall = StallPolicy(self.adapter, self.stallPolicy, self.stallCandidates, self.stallFree)
+            self.stall = StallPolicy(self.adapter, self.stallPolicy, self.stallCandidates, self.stallFree, self.stallGate)
         clockEveryIter = self.descendRootSweeps > 0 or self.stall is not None
         while not self.stoppingCriteriaMet():
             self.iter += 1
