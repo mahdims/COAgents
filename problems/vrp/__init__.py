@@ -114,12 +114,25 @@ class VRPHeatmapModule(ProblemModule) :
         # per jump call). Applies only when the loaded query and key weights are zero; it changes
         # float rounding, so seeded runs differ from the released code.
         self.jumpBasinMean = True
+        # Encode only the active basin for the beam's heat-map (autoresearch card 0012). The beam
+        # reads one row, the active basin's best; with the basin-mean shortcut no layer crosses
+        # basins, so the row is the full-history row up to float rounding, at a fraction of the
+        # cost. Applies only when the shortcut acts in every layer. False gives the old behaviour.
+        self.jumpActiveBasin = True
+
+    # True when no layer of the jump backbone can mix basins: the basin-mean shortcut is on and
+    # every transformer layer's attention weights are zero (a retrained network falls back).
+    def beamReadsActiveBasin(self) -> bool :
+        layers = getattr(self.E2E_model, 'transs', None)
+        return bool(self.jumpActiveBasin and self.jumpBasinMean and layers and not self.E2E_model.training
+                    and all(layer.attention_is_uniform() for layer in layers))
 
     # The released jump behaviour (all three options above at their original values)
     def use_released_jump(self) -> None :
         self.hellingerReference  = 'stock'
         self.hellingerCandidates = 'all'
         self.jumpBasinMean = False
+        self.jumpActiveBasin = False
 
     def prepare(self) -> None :
         # Instance arrays for decoding heat-maps into routes, and the network options
@@ -136,10 +149,12 @@ class VRPHeatmapModule(ProblemModule) :
     def predictBeam(self, history, t : np.ndarray) -> typing.Optional[ Solution ] :
         # Perform inference of the heat-map model
         # Only the heat-map of the best solution of the active basin is needed
-        data = history.sample()
+        active = self.beamReadsActiveBasin()
+        data = history.sample(1 if active else None)
         (_, heatmaps) = E2E_heatmap_function(data, model=self.E2E_model, device_ids=[self.device_id,])
         local_area = data.n[:-1].sum()
         sol_id = np.argmin(history.get_cost(len(history) - 1))
+        assert not active or (len(data.n) == 1 and 0 <= sol_id < int(data.n[0])), "active-basin sample must hold one basin containing sol_id"
         pa = heatmaps([int(local_area + sol_id),])[0].reshape(history.NUMBER_NODES, history.NUMBER_NODES)
         # The backbone outputs held by heatmaps are not needed during the beam search
         del heatmaps, data
