@@ -88,6 +88,10 @@ class HyperHeuristic(Algorithm):
         # lowest-cost live node instead (card 0009). 0 off, 1 on, 2 control: skip the call at
         # random moments with the failure share measured on the trunk (0.58).
         self.moveFreshOnly = 0
+        # Try the network's top k pairs at each network call and store every child (card 0006).
+        # 1 off; k > 1 the top k of the masked scores; -k (control) the network's pick plus
+        # k - 1 random legal moves on its node.
+        self.moveTopK = 1
         self.model     = model
         self.E2E_model = modelE2E
         self.problem_type = problem_type
@@ -303,6 +307,7 @@ class HyperHeuristic(Algorithm):
         # Conditioned probability
         conditional_preditions = node_predictions[:, np.newaxis] * edge_predictions
         (selected_node, selected_move) = np.unravel_index(np.argmax(conditional_preditions), conditional_preditions.shape)
+        self.lastScores = conditional_preditions[local_area :]
 
         # Check if we can do a move at all
         if conditional_preditions[selected_node, selected_move] == 0.0 :
@@ -326,19 +331,35 @@ class HyperHeuristic(Algorithm):
 
     # Random untried move on the lowest-cost live solution of the active basin, without the
     # network; the same masks as predictMove. Returns (-1, -1, -1) if no move is left.
-    def lowestNodeRandomMove(self) -> typing.Tuple[ int, int, int ] :
-        local_area = sum(int(s.n[0]) for s in self.history[:-1])
+    def legalPairs(self) -> np.ndarray :
         cost = self.history.get_cost(len(self.history) - 1)
         legal = np.ones((cost.size, self.adapter.n_moves), dtype=bool)
         edges = self.history[-1].e
         legal[edges[:, 0], edges[:, 2]] = False
         legal[edges[cost[edges[:, 0]] <= cost[edges[:, 1]], 1], :] = False
+        return legal
+
+    def lowestNodeRandomMove(self) -> typing.Tuple[ int, int, int ] :
+        local_area = sum(int(s.n[0]) for s in self.history[:-1])
+        cost = self.history.get_cost(len(self.history) - 1)
+        legal = self.legalPairs()
         live = np.flatnonzero(legal.any(axis=1))
         if live.size == 0 :
             return (-1, -1, -1)
         node = int(live[np.argmin(cost[live])])
         moves = np.flatnonzero(legal[node])
         return (local_area, local_area + node, int(moves[self.rand.randrange(moves.size)]))
+
+    # The further pairs tried at a network call (moveTopK): the next best positive scores,
+    # or (control, negative moveTopK) random legal moves on the picked node.
+    def extraPairs(self, first) -> list :
+        k = abs(self.moveTopK) - 1
+        if self.moveTopK > 1 :
+            scores = self.lastScores.copy() ; scores[first] = 0.
+            order = np.argsort(-scores, axis=None)[: k]
+            return [tuple(int(v) for v in np.unravel_index(o, scores.shape)) for o in order if scores.flat[o] > 0]
+        moves = [int(m) for m in np.flatnonzero(self.legalPairs()[first[0]]) if m != first[1]]
+        return [(first[0], m) for m in self.rand.sample(moves, min(k, len(moves)))]
 
     def predictNextHeuristic(self):
         return self.selectedMove
@@ -439,19 +460,25 @@ class HyperHeuristic(Algorithm):
                     no_update = float('inf')
                     continue
 
-                # Apply the move (heuristic on the selected sol)
-                sol = self.adapter.new_solution(self.rand)
-                sol = self.history.get_solution(len(self.history) - 1, predictedNode - local_area, sol)
-                self.adapter.apply_move(predictedMove, sol)
+                pairs = [(predictedNode - local_area, predictedMove)]
+                if not skip and self.moveTopK != 1 :
+                    pairs += self.extraPairs(pairs[0])
+                fresh = False ; whatHappend = "Pass"
+                for (node, move) in pairs :
+                  if self.history[-1].n[0] >= self.history.MAX_SOLUTIONS : break
+                  # Apply the move (heuristic on the selected sol)
+                  sol = self.adapter.new_solution(self.rand)
+                  sol = self.history.get_solution(len(self.history) - 1, node, sol)
+                  self.adapter.apply_move(move, sol)
 
-                # Save the new result in the history
-                self.history.update(predictedNode - local_area, predictedMove, self.adapter.embed(sol))
+                  # Save the new result in the history
+                  self.history.update(node, move, self.adapter.embed(sol))
 
-                # Get the cost and classify it
-                costs = self.history.get_cost(len(self.history) - 1)
-                (parent_cost, current_cost) = (costs[predictedNode - local_area], costs[-1])
-                fresh = current_cost < parent_cost
-                if current_cost < local_minimums[-1] :
+                  # Get the cost and classify it
+                  costs = self.history.get_cost(len(self.history) - 1)
+                  (parent_cost, current_cost) = (costs[node], costs[-1])
+                  fresh = fresh or current_cost < parent_cost
+                  if current_cost < local_minimums[-1] :
                     no_update = 0
                     local_minimums[-1] = current_cost
                     if current_cost < self.bestValue :
@@ -460,8 +487,6 @@ class HyperHeuristic(Algorithm):
                         whatHappend = "New best!"
                     else :
                          whatHappend = "Improoved"
-                else :
-                    whatHappend = "Pass"
 
                 self.time = time.time() - start_time
                 if verbose :
