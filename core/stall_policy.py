@@ -38,6 +38,10 @@ class StallPolicy:
         # return None, so the solver leaves the basin at once (separates move choice from leave timing)
         self.gate = bool(gate)
         self.gated = 0
+        # realistic stand-ins for a learned head (free oracles): seconds charged per decision
+        # (a forward pass), and a uniform pick among the top_k pairs by lookahead key
+        self.charge = 0.0
+        self.top_k = 1
         self.ro = rollout.Rollout(adapter)
         self.tried: typing.Set[typing.Tuple[int, int]] = set()
         self.cache: typing.Dict[typing.Tuple[int, int], typing.Tuple[float, float]] = {}
@@ -116,6 +120,7 @@ class StallPolicy:
         t0 = time.time()                # the solver's clock is wall time
         sweeps = 1 if self.name == "oracle_sweep" else 10 ** 6
         best = None
+        scored = []
         for i in order[: self.k]:
             i = int(i)
             if all((i, m) in self.tried for m in range(n_moves)):
@@ -128,13 +133,17 @@ class StallPolicy:
                     sol = get_solution(i)
                     code = self.ro.code(sol)
                 (k_move, k_look) = self._look(i, sol, code, m, sweeps)
+                scored.append((k_look, k_move, i, m))
                 if best is None or k_look < best[0]:
                     best = (k_look, k_move, i, m)
         dt = time.time() - t0
         np.random.set_state(state)
         self.lookahead_seconds += dt
         if self.free:
-            self.free_seconds += dt
+            self.free_seconds += dt - self.charge   # may go negative: the charge is paid even on cache hits
+        if self.top_k > 1 and scored:
+            scored.sort(key=lambda x: x[0])
+            best = scored[rng.randrange(min(self.top_k, len(scored)))]
         if best is None:
             return None
         if self.gate and not best[0] < float(np.min(keys)):
