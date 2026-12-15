@@ -78,6 +78,25 @@ class CheckerTest(unittest.TestCase):
             child.kill()
             child.wait()
 
+    def test_kill_checks_process_identity(self):
+        import subprocess
+        import sys
+        from autoresearch.harness import run as runmod
+        if not runmod.LINUX:
+            self.skipTest("reads /proc")
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+        try:
+            p = runmod.LinuxProc(child.pid)
+            p.start = b"0"   # as if the pid now belonged to another process
+            with self.assertRaises(ProcessLookupError):
+                p.kill()
+            self.assertIsNone(child.poll())
+            runmod.LinuxProc(child.pid).kill()
+            child.wait(timeout=5)
+        finally:
+            if child.poll() is None:
+                child.kill()
+
     def test_protected_weights(self):
         from autoresearch.harness import batch
         self.assertTrue(batch.PROTECTED_RE.match("problems/jssp/weights/move.pt"))

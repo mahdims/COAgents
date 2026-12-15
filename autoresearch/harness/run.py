@@ -73,7 +73,7 @@ class LinuxProc:
 
     def __init__(self, pid: int):
         self.pid = pid
-        self._stat()   # raises if the process is gone
+        self.start = self._stat()[19]   # start ticks: identifies this process, not just the pid
 
     def _stat(self):
         with open(f"/proc/{self.pid}/stat", "rb") as f:
@@ -102,6 +102,10 @@ class LinuxProc:
         return dict(kv.decode("utf8", "replace").partition("=")[::2] for kv in raw.split(b"\0") if kv)
 
     def kill(self):
+        # The pid may have been reused since this object was made: kill only if the
+        # process still has the same start time.
+        if self._stat()[19] != self.start:
+            raise ProcessLookupError(self.pid)
         os.kill(self.pid, signal.SIGKILL)
 
 
