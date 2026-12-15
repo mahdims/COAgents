@@ -377,8 +377,8 @@ class HyperHeuristic(Algorithm):
         return key
 
     def stallChoice(self) :
-        """(local_area, node, move) chosen by the diagnostic policy, like predictMove; the move's
-        seed is kept for applying it. (-1, -1, -1) when no candidate is left."""
+        """(local_area, node, move) chosen by the diagnostic policy, like predictMove.
+        (-1, -1, -1) when no candidate is left."""
         basin = len(self.history) - 1
         keys = np.asarray(self.history.get_cost(basin))
         local_area = int(sum(int(self.history[i].n[0]) for i in range(basin)))
@@ -386,9 +386,24 @@ class HyperHeuristic(Algorithm):
         choice = self.stall.choose(get, keys, self.rand)
         if choice is None :
             return (-1, -1, -1)
-        (node, move, self.stallSeed) = choice
+        (node, move) = choice
         self.stall.tried.add((node, move))
         return (local_area, local_area + node, move)
+
+    def stallStep(self, parent : int, move : int, sol) :
+        """Apply the chosen move with its rollout seed, store it, then sweep once (the same in
+        every diagnostic arm) and store the kept steps as a chain below it."""
+        self.stall.apply(sol, move)
+        key_move = self.searchKey(sol)
+        self.history.update(parent, move, self.adapter.embed(sol))
+        key = key_move
+        if self.history[-1].n[0] < self.history.MAX_SOLUTIONS :
+            for (m, trial, key) in self.stall.sweep_chain(sol) :
+                self.history.update(int(self.history[-1].n[0]) - 1, m, self.adapter.embed(trial))
+                self.stall.ro.release(trial)
+                if self.history[-1].n[0] >= self.history.MAX_SOLUTIONS :
+                    break
+        self.stall.check(key_move, key)
 
     def accept(self, current, tmp):
         
@@ -454,7 +469,6 @@ class HyperHeuristic(Algorithm):
         if self.stallPolicy != "network" :
             from stall_policy import StallPolicy
             self.stall = StallPolicy(self.adapter, self.stallPolicy, self.stallCandidates, self.stallFree)
-        self.stallSeed = None
         clockEveryIter = self.descendRootSweeps > 0 or self.stall is not None
         while not self.stoppingCriteriaMet():
             self.iter += 1
@@ -505,17 +519,12 @@ class HyperHeuristic(Algorithm):
                 # Apply the move (heuristic on the selected sol)
                 sol = self.adapter.new_solution(self.rand)
                 sol = self.history.get_solution(len(self.history) - 1, predictedNode - local_area, sol)
-                if self.stall is not None and self.stallSeed is not None :
-                    # the oracle's lookahead ran this move with this seed; apply the same move
-                    self.adapter.set_rng(sol, random.Random(self.stallSeed))
-                    np.random.seed(self.stallSeed % (2 ** 32))
-                    self.adapter.apply_move(predictedMove, sol)
-                    self.adapter.set_rng(sol, self.rand)
+                if self.stall is not None :
+                    self.stallStep(predictedNode - local_area, predictedMove, sol)
                 else :
                     self.adapter.apply_move(predictedMove, sol)
-
-                # Save the new result in the history
-                self.history.update(predictedNode - local_area, predictedMove, self.adapter.embed(sol))
+                    # Save the new result in the history
+                    self.history.update(predictedNode - local_area, predictedMove, self.adapter.embed(sol))
 
                 # Get the cost and classify it
                 costs = self.history.get_cost(len(self.history) - 1)

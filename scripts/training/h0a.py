@@ -43,6 +43,7 @@ def main():
     p.add_argument("--arm", required=True, choices=ARMS)
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--count", type=int, default=10)
+    p.add_argument("--stride", type=int, default=1, help="take every stride-th item from start (pilots)")
     p.add_argument("--seconds-per-100", type=float, default=60.0)
     p.add_argument("--descend-sweeps", type=int, default=3)
     p.add_argument("--candidates", type=int, default=4, help="oracles: lowest-key solutions examined")
@@ -85,26 +86,39 @@ def main():
         with open(a.out) as f:
             done = {json.loads(l)["id"] for l in f if l.strip()}
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    for it in items[a.start: a.start + a.count]:
-        if it["id"] in done:
-            continue
-        seed = item_seed(set_name, it["id"])
+    todo = [it for it in items[a.start::a.stride][: a.count] if it["id"] not in done]
+
+    def make(it, seed):
         random.seed(seed) ; np.random.seed(seed) ; th.manual_seed(seed)
         inst = InstanceReader(os.path.join(set_dir, it["file"]))
         inst.setDistanceType(True) ; inst.read() ; inst.BuildPyVRPData()
         problem = it["problem"]
         alg = HyperHeuristic(inst, problem_type=problem, model=net("moves", problem), modelE2E=net("jump", problem),
                              device_id=-1, verbose=False, adapter=RolloutVRPAdapter(inst, problem))
-        budget = a.seconds_per_100 * it["n"] / 100.
-        alg.setTimeLimit(budget) ; alg.setIterLimit(10 ** 9) ; alg.setSeed(seed) ; alg.setOutput(False)
+        alg.setIterLimit(10 ** 9) ; alg.setSeed(seed) ; alg.setOutput(False)
         alg.descendRootSweeps = a.descend_sweeps
         alg.descendRootNoNetwork = a.arm == "nonet"
         if a.arm not in ("nonet", "network"):
             alg.stallPolicy = a.arm.replace("_free", "")
             alg.stallFree = a.arm.endswith("_free")
             alg.stallCandidates = a.candidates
-            if alg.stallFree:
-                alg.stallWallLimit = a.free_wall_factor * a.seconds_per_100 * it["n"] / 100.
+        return alg
+
+    # untimed warm-up per process (first solves pay for lazy imports and caches; harness F62)
+    for problem in sorted({it["problem"] for it in todo}):
+        it = next(i for i in todo if i["problem"] == problem)
+        alg = make(it, 0) ; alg.setTimeLimit(2.0) ; alg.stallWallLimit = 10.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            alg.solve(verbose=False)
+
+    for it in todo:
+        seed = item_seed(set_name, it["id"])
+        problem = it["problem"]
+        alg = make(it, seed)
+        budget = a.seconds_per_100 * it["n"] / 100.
+        alg.setTimeLimit(budget)
+        if alg.stallFree:
+            alg.stallWallLimit = a.free_wall_factor * budget
         t0, c0 = time.time(), time.process_time()
         with contextlib.redirect_stdout(io.StringIO()):
             alg.solve(verbose=False)
@@ -117,6 +131,7 @@ def main():
                "decisions": st.decisions if st else None,
                "lookahead_s": round(st.lookahead_seconds, 2) if st else None,
                "free_s": round(st.free_seconds, 2) if st else None,
+               "mismatches": st.mismatches if st else None, "hits": st.hits if st else None,
                "capped": bool(getattr(alg, "stallCapped", False))}
         print(json.dumps(rec), flush=True)
         with open(a.out, "a") as f:
