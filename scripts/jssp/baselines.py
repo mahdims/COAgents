@@ -68,6 +68,11 @@ BASIN_CAP  = 96   # the core's basin size cap
 # Stagnation rule, recorded in each run: "basin-min" (the core's); runs before it
 # counted steps without a new global best ("global-best")
 LOOP = "basin-min"
+def loop_label() -> str :
+    # The stagnation threshold is part of the rule when it is not the core's 12
+    return LOOP if STAGNATION == 12 else f"{LOOP}-s{STAGNATION}"
+
+
 ORACLES = ("oracle", "oracle-free", "node-oracle", "joint-oracle", "descent-oracle")
 
 
@@ -174,7 +179,7 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
             since_best += 1
     assert adapter.is_feasible(best)
     seconds_used = time.process_time() - t0   # all CPU, including what oracle-free does not charge
-    return {"instance" : inst.name if gen else os.path.basename(instance_path)[:-4], "lower" : inst.lower_bound, "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind if jump_kind == "kick" else f"slim{slim_k}", "loop" : LOOP,
+    return {"instance" : inst.name if gen else os.path.basename(instance_path)[:-4], "lower" : inst.lower_bound, "controller" : kind, "seed" : seed, "seconds" : seconds, "jump" : jump_kind if jump_kind == "kick" else f"slim{slim_k}", "loop" : loop_label(),
             "start" : start.makespan, "best" : best.makespan, "steps" : steps, "jumps" : jumps,
             "calls" : calls.tolist(), "cpu" : cpu.round(3).tolist(), "trace" : trace, "cpu_total" : round(seconds_used, 3)}
 
@@ -191,8 +196,8 @@ def cmd_run(a) -> None :
             previous = [json.loads(line) for line in f]
         budgets = {(r["seconds"], r.get("jump", "kick"), r.get("loop", "global-best")) for r in previous}
         label = a.jump if a.jump == "kick" else f"slim{a.slim_k}"
-        if budgets and budgets != {(a.seconds, label, LOOP)} :
-            sys.exit(f"{a.out} holds runs with (budget, jump, loop) {sorted(budgets)}, not {(a.seconds, label, LOOP)}: use another output file")
+        if budgets and budgets != {(a.seconds, label, loop_label())} :
+            sys.exit(f"{a.out} holds runs with (budget, jump, loop) {sorted(budgets)}, not {(a.seconds, label, loop_label())}: use another output file")
         done = {(r["instance"], r["controller"], r["seed"]) for r in previous}
     names = a.instances or [] 
     for size in a.generated or [] :
@@ -252,5 +257,7 @@ if __name__ == "__main__" :
     r.add_argument("--jump", choices=("kick", "slim"), default="kick")
     r.add_argument("--slim-k", type=int, default=16, help="proposals per SLIM jump")
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+")
+    r.add_argument("--stagnation", type=int, default=STAGNATION, help="steps without a new basin minimum before a jump")
     a = p.parse_args()
+    if a.cmd == "run" : STAGNATION = a.stagnation
     cmd_run(a) if a.cmd == "run" else cmd_report(a)
