@@ -22,7 +22,11 @@ decisions  Both checkouts to the iteration cap; every history update (parent or 
            --cand-opt jumpActiveBasin=false to compare the candidate with the option off against base.
 timing     The candidate with the option off and on, to a per-instance iteration cap (--iters-file:
            {"<instance file name>": cap}), --repeats times each, interleaved. Reports CPU per
-           iteration after startup, ms per beam and the jump share of CPU.
+           iteration after startup (option off minus on, paired per instance over the repeats, bootstrap
+           interval over instances, per stratum), ms per beam, jump share of CPU and non-jump ms per iteration.
+Instances are given as paths; the stratum is the parent directory's name, and --budget picks the N=50
+budget for directories ending in "_50" (dataset/NeuOpt_50, dataset/MVMoE_data_50), else the N=100 one.
+Elsewhere use --iters. --iters-file is keyed by the bare instance file name (e.g. "instance_121.txt").
 Prints one line per run and a summary; exits non-zero if a check fails.
 """
 import argparse, copy, json, os, subprocess, sys, tempfile, time
@@ -74,14 +78,18 @@ def w_shadow(repo, inst, pt, seed, budget, iters, out):
     def row(module, model, data, r):
         (_, hm) = PV.E2E_heatmap_function(data, model=model, device_ids=[module.device_id])
         return hm([int(r)])[0]
-    def bb64(d, r):
-        """Backbone outputs (v0 and every layer) of solution r in float64: what the heat-map row reads."""
+    def rowd(model, d, r, dt):
+        """Heat-map row of solution r (backbone, then the row head, before the sigmoid) with inputs cast to dt."""
         batch = Sample(n=th.from_numpy(d.n), m=th.from_numpy(d.m), l=th.from_numpy(d.l), s=d.s, u_dim=d.u_dim, v_dim=d.v_dim,
-                       u=th.from_numpy(d.u.astype(np.float64)), v=th.from_numpy(d.v.astype(np.float64)), e=th.from_numpy(d.e),
+                       u=th.from_numpy(d.u.astype(dt)), v=th.from_numpy(d.v.astype(dt)), e=th.from_numpy(d.e),
                        i_ptr=None, n_arr=None, g_dst=None, m_bst=None, t=None)
-        with th.no_grad():
-            (v0, layers) = m64.forward_backbone(batch)
-        return np.concatenate([v0[r].reshape(-1).numpy()] + [x[r].reshape(-1).numpy() for x in layers])
+        old = th.get_default_dtype(); th.set_default_dtype(th.float64 if dt == np.float64 else th.float32)
+        try:
+            with th.no_grad():
+                (v0, layers) = model.forward_backbone(batch)
+                return model.forward_rows(v0, layers, [int(r)]).numpy()
+        finally:
+            th.set_default_dtype(old)
     def cast64(d):
         return Sample(n=d.n, m=d.m, l=d.l, s=d.s, u_dim=d.u_dim, v_dim=d.v_dim, u=d.u.astype(np.float64), v=d.v.astype(np.float64),
                       e=d.e, i_ptr=None, n_arr=None, g_dst=None, m_bst=None, t=None)
@@ -99,7 +107,13 @@ def w_shadow(repo, inst, pt, seed, budget, iters, out):
                       v=np.concatenate([rng.standard_normal(full.v[:n0 * l].shape).astype(full.v.dtype), full.v[n0 * l:]]),
                       e=full.e, i_ptr=None, n_arr=None, g_dst=None, m_bst=None, t=None)
         r_pert = row(self, self.E2E_model, pert, n0 + sol_id)
-        r64f = bb64(full, n0 + sol_id); r64a = bb64(act, sol_id)
+        r64f = rowd(m64, full, n0 + sol_id, np.float64); r64a = rowd(m64, act, sol_id, np.float64)
+        # the same comparison in float32: shows the float64 test can see the rounding that float32 has
+        r32f = rowd(self.E2E_model, full, n0 + sol_id, np.float32)
+        rec["f32_logit_max"] = max(rec.get("f32_logit_max", 0.0), float(np.abs(r32f - rowd(self.E2E_model, act, sol_id, np.float32)).max()))
+        # sanity: the float64 row is a real float64 computation (differs from float32 at rounding level, not 0)
+        assert r64f.dtype == np.float64
+        rec["f64_vs_f32_max"] = max(rec.get("f64_vs_f32_max", 0.0), float(np.abs(r64f - r32f).max()))
         d = float(np.abs(r_full - r_act).max())
         rec["max_diff"] = max(rec["max_diff"], d); rec["pert_max"] = max(rec["pert_max"], float(np.abs(r_pert - r_full).max()))
         rec["f64_max"] = max(rec["f64_max"], float(np.abs(r64f - r64a).max()))
@@ -157,6 +171,35 @@ def w_timing(repo, inst, pt, seed, iters, opts, out):
                "ms_per_beam": 1000 * st["beam_cpu"] / max(st["beams"], 1), "jump_share": st["jump"] / (tot - st["startup"]),
                "nonjump_ms_per_iter": 1000 * (tot - st["startup"] - st["jump"]) / alg.iter, "beams": st["beams"]}, open(out, "w"))
 
+def timing_summary(S):
+    import glob, collections
+    import numpy as np
+    S = S.rstrip('/') + '/'
+    rng = np.random.default_rng(0)
+    d = collections.defaultdict(dict)
+    for f in glob.glob(S + 'time_*.json'):
+        b = f.split('/')[-1][5:-5]; tag, rest = b.split('_', 1); key, rep = rest.rsplit('_', 1)
+        d[(key, rep)][tag] = json.load(open(f))
+    per = collections.defaultdict(list)
+    for (key, rep), v in d.items():
+        if 'on' in v and 'off' in v: per[key].append(v)
+    def strat(k): return k.split('_instance')[0]
+    def boot(vals):
+        v = np.array(vals); b = [v[rng.integers(0, len(v), len(v))].mean() for _ in range(4000)]; return (v.mean(), *np.percentile(b, [2.5, 97.5]))
+    rows = {}
+    for k, L in per.items():
+        on = [x['on'] for x in L]; off = [x['off'] for x in L]
+        m = lambda xs, c: np.mean([o[c] for o in xs])
+        rows[k] = dict(red=100 * (1 - m(on, 'cpu_per_iter_ms') / m(off, 'cpu_per_iter_ms')), on_ms=m(on, 'cpu_per_iter_ms'), off_ms=m(off, 'cpu_per_iter_ms'),
+                       beam_on=m(on, 'ms_per_beam'), beam_off=m(off, 'ms_per_beam'), js_on=m(on, 'jump_share'), js_off=m(off, 'jump_share'),
+                       nj_on=m(on, 'nonjump_ms_per_iter'), nj_off=m(off, 'nonjump_ms_per_iter'), reps=len(L),
+                       cv=np.std([o['cpu_per_iter_ms'] for o in off]) / m(off, 'cpu_per_iter_ms'))
+    print('instances', len(rows), 'repeats', sorted(set(r['reps'] for r in rows.values())))
+    for name, keys in [('all', list(rows))] + [(s, [k for k in rows if strat(k) == s]) for s in sorted(set(map(strat, rows)))]:
+        mm, lo, hi = boot([rows[k]['red'] for k in keys]); f = lambda c: np.mean([rows[k][c] for k in keys])
+        print(f"{name:14s} CPU/iter -{mm:.1f}% [{lo:.1f}, {hi:.1f}]  ms/iter {f('off_ms'):.2f} -> {f('on_ms'):.2f}  ms/beam {f('beam_off'):.0f} -> {f('beam_on'):.0f}  "
+              f"jump share {100*f('js_off'):.1f} -> {100*f('js_on'):.1f} %  non-jump ms/iter {f('nj_off'):.3f} -> {f('nj_on'):.3f}  repeat cv {100*f('cv'):.1f} %")
+
 def run_jobs(jobs, j):
     def go(job):
         cmd, out = job
@@ -206,7 +249,7 @@ def main():
             bad += not ok
             print(f"{'OK  ' if ok else 'BAD '} {os.path.basename(out)}: {r['iters']} iters, {r['beams']} beams, applies {r['applies']}, "
                   f"row diff max {r['max_diff']:.3g} ({r['rows_differ']} rows, {r['landings_differ']} landings), "
-                  f"perturbed max {r['pert_max']:.3g}, float64 max {r['f64_max']:.3g}", flush=True)
+                  f"perturbed max {r['pert_max']:.3g}, float32 logit max {r.get('f32_logit_max', 0):.3g}, float64 logit max {r['f64_max']:.3g} (float64 vs float32 {r.get('f64_vs_f32_max', 0):.2g})", flush=True)
         print("TOTAL", json.dumps(tot))
     elif a.mode == "decisions":
         jobs = []
@@ -236,7 +279,7 @@ def main():
                     jobs.append(([sys.executable, me, "--worker", "timing", a.cand, inst, pt, "1", str(caps[os.path.basename(inst)]), json.dumps(opts), out], out))
         for out, rc, err in run_jobs(jobs, a.j):
             if rc: bad += 1; print("FAIL", out, err)
-        print("timing outputs in", tmp)
+        print("timing outputs in", tmp); timing_summary(tmp)
     print("ALL CHECKS PASSED" if bad == 0 else f"{bad} run(s) failed a check")
     sys.exit(1 if bad else 0)
 
