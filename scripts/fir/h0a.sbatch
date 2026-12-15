@@ -18,5 +18,5 @@ STRIDE=${STRIDE:-1}
 mkdir -p "$OUT"
 python scripts/training/h0a.py --set "$SET" --arm "$ARM" --stride "$STRIDE" --count "$COUNT" \
     --start $(( ${START:-0} + SLURM_ARRAY_TASK_ID * COUNT * STRIDE )) --candidates "${CANDIDATES:-4}" \
-    --charge-ms "${CHARGE_MS:-0}" --top-k "${TOPK:-1}" \
+    --charge-ms "${CHARGE_MS:-0}" --top-k "${TOPK:-1}" --moves "${MOVES:-released}" \
     --out "$OUT/${ARM}${TAG:-}_${SLURM_ARRAY_TASK_ID}.jsonl"
