@@ -1,0 +1,127 @@
+"""Stage-0 check H0(a) on routing: does an oracle move choice inside a basin beat a random one?
+
+Runs one arm of the solver on items [start, start+count) of a generated set (the harness's
+manifest format: <set>/manifest.json or <set>/<set>.json with items {id, file, problem, n, ref}), with a wall-clock
+budget per item (60 s per 100 customers) measured by the solver itself, and appends one JSON
+line per item. All arms descend each basin root with three sweeps first (descend3).
+
+Arms:
+  nonet            descend3, no moves inside a basin (jump again after the descent)
+  network          descend3, then the released move network
+  random_best      descend3, then a random untried move on the basin's best solution
+  oracle_sweep     descend3, then the best (solution, move) by move + one sweep (K lowest-key solutions)
+  oracle_full      the same with move + full descent
+  <oracle>_free    the oracle's lookahead time is kept off the clock
+
+  python scripts/training/h0a.py --set ~/scratch/autoresearch-data/sets/gval1 --arm random_best \
+      --start 0 --count 10 --out h0a/random_best_0.jsonl
+"""
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import os
+import random
+import sys
+import time
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path[:0] = [REPO, os.path.join(REPO, "core"), os.path.join(REPO, "problems", "vrp"),
+                os.path.join(REPO, "problems", "vrp", "heuristics"), os.path.join(REPO, "model")]
+
+ARMS = ("nonet", "network", "random_best", "oracle_sweep", "oracle_full", "oracle_sweep_free", "oracle_full_free")
+
+
+def item_seed(set_name: str, item_id: str) -> int:
+    return int.from_bytes(hashlib.sha256(f"{set_name}/{item_id}/h0a".encode()).digest()[:4], "little")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--set", required=True, help="set directory holding <name>.json and the instance files")
+    p.add_argument("--arm", required=True, choices=ARMS)
+    p.add_argument("--start", type=int, default=0)
+    p.add_argument("--count", type=int, default=10)
+    p.add_argument("--seconds-per-100", type=float, default=60.0)
+    p.add_argument("--descend-sweeps", type=int, default=3)
+    p.add_argument("--candidates", type=int, default=4, help="oracles: lowest-key solutions examined")
+    p.add_argument("--free-wall-factor", type=float, default=30.0,
+                   help="free oracles: stop at this multiple of the budget in wall time (recorded as capped)")
+    p.add_argument("--out", required=True)
+    a = p.parse_args()
+
+    import numpy as np
+    import torch as th
+    from HyperHeuristic import HyperHeuristic
+    from InstanceReader import InstanceReader
+    from inferance import deploy_model
+    from training import models
+    from training.core import checkpoint
+    from training.vrp.rollout_adapter import RolloutVRPAdapter
+
+    th.set_num_threads(1)
+    set_dir = os.path.expanduser(a.set)
+    set_name = os.path.basename(os.path.normpath(set_dir))
+    manifest = next(os.path.join(set_dir, n) for n in ("manifest.json", set_name + ".json")
+                    if os.path.exists(os.path.join(set_dir, n)))
+    with open(manifest) as f:
+        items = json.load(f)["items"]
+
+    nets = {}
+
+    def net(kind, problem):
+        if (kind, problem) not in nets:
+            m = models.build(kind, problem)
+            checkpoint.load(models.released_checkpoint(kind, problem), m, weights_only=True)
+            if kind == "moves":
+                m.loss_solutions = False ; m.loss_heuristics = False
+            m.eval()
+            nets[(kind, problem)] = deploy_model(m, device_id=-1)
+        return nets[(kind, problem)]
+
+    done = set()
+    if os.path.exists(a.out):
+        with open(a.out) as f:
+            done = {json.loads(l)["id"] for l in f if l.strip()}
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    for it in items[a.start: a.start + a.count]:
+        if it["id"] in done:
+            continue
+        seed = item_seed(set_name, it["id"])
+        random.seed(seed) ; np.random.seed(seed) ; th.manual_seed(seed)
+        inst = InstanceReader(os.path.join(set_dir, it["file"]))
+        inst.setDistanceType(True) ; inst.read() ; inst.BuildPyVRPData()
+        problem = it["problem"]
+        alg = HyperHeuristic(inst, problem_type=problem, model=net("moves", problem), modelE2E=net("jump", problem),
+                             device_id=-1, verbose=False, adapter=RolloutVRPAdapter(inst, problem))
+        budget = a.seconds_per_100 * it["n"] / 100.
+        alg.setTimeLimit(budget) ; alg.setIterLimit(10 ** 9) ; alg.setSeed(seed) ; alg.setOutput(False)
+        alg.descendRootSweeps = a.descend_sweeps
+        alg.descendRootNoNetwork = a.arm == "nonet"
+        if a.arm not in ("nonet", "network"):
+            alg.stallPolicy = a.arm.replace("_free", "")
+            alg.stallFree = a.arm.endswith("_free")
+            alg.stallCandidates = a.candidates
+            if alg.stallFree:
+                alg.stallWallLimit = a.free_wall_factor * a.seconds_per_100 * it["n"] / 100.
+        t0, c0 = time.time(), time.process_time()
+        with contextlib.redirect_stdout(io.StringIO()):
+            alg.solve(verbose=False)
+        cost = alg.best.getTotalCost()
+        st = getattr(alg, "stall", None)
+        rec = {"id": it["id"], "stratum": it.get("stratum"), "problem": problem, "n": it["n"], "arm": a.arm,
+               "cost": cost, "ref": it["ref"], "gap_pp": 100. * (cost - it["ref"]) / it["ref"],
+               "feasible": bool(alg.best.isFeasible()), "iters": alg.iter, "budget": budget,
+               "wall": round(time.time() - t0, 2), "cpu": round(time.process_time() - c0, 2), "seed": seed,
+               "decisions": st.decisions if st else None,
+               "lookahead_s": round(st.lookahead_seconds, 2) if st else None,
+               "free_s": round(st.free_seconds, 2) if st else None,
+               "capped": bool(getattr(alg, "stallCapped", False))}
+        print(json.dumps(rec), flush=True)
+        with open(a.out, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+
+if __name__ == "__main__":
+    main()
