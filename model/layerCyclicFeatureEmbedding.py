@@ -155,30 +155,37 @@ class CyclicEmbeddingLayer(nn.Module):
             # intialize all dummy depots as singleton
             # the first element in solution sequence must be from a depot
             # the last element in the solution sequence must go to a depot
+            # The walks run on Python ints: the same assignments in the same order as on torch
+            # scalars, about 7x faster (autoresearch card 0010).
+            assert not torch.is_floating_point(solution), "solution must hold integer indices"
+            sol = solution.tolist()
+            rec = [0] * seq_length
             for k in range(num_depots):
                 rec[k] = -1
-            source = solution[0][0] + num_depots
+            source = sol[0][0] + num_depots
             for j in range(num_real_nodes):
-                if solution[j][1] <= 0:  # not going to depot, real node
-                    rec[solution[j][0] + num_depots] = solution[j + 1][0] + num_depots
+                if sol[j][1] <= 0:  # not going to depot, real node
+                    rec[sol[j][0] + num_depots] = sol[j + 1][0] + num_depots
                 else:  # going to depot
-                    rec[solution[j][0] + num_depots] = solution[j][1] - 1
+                    rec[sol[j][0] + num_depots] = sol[j][1] - 1
                     if (j < num_real_nodes - 1):  # not finished
-                        rec[solution[j][1] - 1] = solution[j + 1][0] + num_depots
-            rec[solution[num_real_nodes - 1][1] - 1] = source
-            open_depots = list(np.where(rec[range(num_depots)] < 0))[0]
+                        rec[sol[j][1] - 1] = sol[j + 1][0] + num_depots
+            rec[sol[num_real_nodes - 1][1] - 1] = source
+            open_depots = [k for k in range(num_depots) if rec[k] < 0]
             if len(open_depots) != 0:  # some depots are not linked yet
                 # link the above route by the fist open dummy depot
-                rec[solution[num_real_nodes - 1][1] - 1] = open_depots[0]
+                rec[sol[num_real_nodes - 1][1] - 1] = open_depots[0]
                 num_open_depot = len(open_depots)
                 for k in range(num_open_depot - 1):
                     rec[open_depots[k]] = open_depots[k + 1]
                 rec[open_depots[num_open_depot - 1]] = source
 
-                # obtain the index from edge representation:
+            # obtain the index from edge representation:
+            visited = [0] * seq_length
             for i in range(seq_length):
-                visited_time[rec[pre]] = i + 1
+                visited[rec[pre]] = i + 1
                 pre = rec[pre]
+            visited_time = torch.tensor(visited, dtype=visited_time.dtype, device=visited_time.device)
 
             index = np.argsort(
                 visited_time % seq_length).int()  # .long().unsqueeze(-1).expand(batch_size, seq_length, embedding_dim)
