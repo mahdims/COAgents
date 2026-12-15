@@ -125,9 +125,11 @@ def main():
     alg.setOutput(False)
     for o in args.opt:
         name, _, val = o.partition("=")
-        if not hasattr(alg, name):
+        # options the solver lacks are looked up on the jump module (e.g. jumpActiveBasin)
+        target = alg if hasattr(alg, name) else alg.module
+        if not hasattr(target, name):
             raise SystemExit(f"--opt {name}: the solver has no such attribute")
-        setattr(alg, name, _value(val))
+        setattr(target, name, _value(val))
     report_progress(args.out, alg)
     alg.solve(verbose=False)
 
