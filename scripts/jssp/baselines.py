@@ -16,6 +16,14 @@ result to the basin. Controllers differ only in how they pick the move:
                best result (ties at random); all calls count against the budget
     oracle-free  the same, but only the kept move's CPU counts: an upper bound
                for any move choice that looks one step ahead
+    node-oracle  a random move tried on up to 8 nodes of the basin, the best
+               result kept (node-choice headroom)
+    joint-oracle every move tried on up to 4 nodes, the best result kept
+    descent-oracle  every move from a random node, scored by the key after the
+               move plus one descent sweep (the rollout label); the move's own
+               result is kept (multi-step headroom)
+    The three oracles above charge only the kept trial's CPU, like oracle-free.
+    Oracles compare by search key.
 
 The jump is the kick (default) or the frozen SLIM proposer (--jump slim).
 
@@ -60,6 +68,7 @@ BASIN_CAP  = 96   # the core's basin size cap
 # Stagnation rule, recorded in each run: "basin-min" (the core's); runs before it
 # counted steps without a new global best ("global-best")
 LOOP = "basin-min"
+ORACLES = ("oracle", "oracle-free", "node-oracle", "joint-oracle", "descent-oracle")
 
 
 class Controller :
@@ -88,17 +97,44 @@ class Controller :
         self.reward[move] += max(gain, 0.) / max(seconds, 1e-4)
 
 
-def best_move(adapter, node, rng : random.Random) :
-    """Every move applied to a copy of node: (best move, its result, its CPU,
-    CPU of the others). Each move gets its own random stream, drawn up front."""
-    seeds = [rng.getrandbits(32) for _ in range(adapter.n_moves)] ; results = []
-    for move in range(adapter.n_moves) :
-        sol = node.copy() ; adapter.set_rng(sol, random.Random(seeds[move]))
-        t = time.process_time() ; adapter.apply_move(move, sol) ; dt = time.process_time() - t
-        results.append((sol.makespan, rng.random(), move, sol, dt))
-    adapter.set_rng(node, rng)
+def trial(adapter, node, move : int, seed : int) :
+    sol = node.copy() ; adapter.set_rng(sol, random.Random(seed))
+    t = time.process_time() ; adapter.apply_move(move, sol)
+    return (sol, time.process_time() - t)
+
+
+def descend(adapter, sol, seed : int) -> float :
+    """Search key after one first-improvement sweep over the adapter's descent moves."""
+    cur = sol ; key = adapter.search_key(sol)
+    for (i, m) in enumerate(adapter.descent_moves()) :
+        (nxt, _) = trial(adapter, cur, m, seed + i)
+        k = adapter.search_key(nxt)
+        if k < key : (cur, key) = (nxt, k)
+    return key
+
+
+def oracle_step(kind : str, adapter, basin, rng : random.Random) :
+    """(move, result, CPU of the kept trial, CPU of the others) for an oracle controller."""
+    if kind in ("oracle", "oracle-free", "descent-oracle") :
+        pairs = [(basin[rng.randrange(len(basin))], m) for m in range(adapter.n_moves)]
+        pairs = [(pairs[0][0], m) for (_, m) in pairs]
+    elif kind == "node-oracle" :
+        move = rng.randrange(adapter.n_moves)
+        pairs = [(node, move) for node in rng.sample(basin, min(8, len(basin)))]
+    elif kind == "joint-oracle" :
+        pairs = [(node, m) for node in rng.sample(basin, min(4, len(basin))) for m in range(adapter.n_moves)]
+    else :
+        raise ValueError(kind)
+    results = [] ; extra = 0.
+    for (node, move) in pairs :
+        (sol, dt) = trial(adapter, node, move, rng.getrandbits(32))
+        score = adapter.search_key(sol)
+        if kind == "descent-oracle" :
+            t = time.process_time() ; score = descend(adapter, sol, rng.getrandbits(32)) ; extra += time.process_time() - t
+        results.append((score, rng.random(), move, sol, dt))
+    adapter.set_rng(basin[0], rng)
     (_, _, move, sol, dt) = min(results, key=lambda r : r[:2])
-    return (move, sol, dt, sum(r[4] for r in results) - dt)
+    return (move, sol, dt, sum(r[4] for r in results) - dt + extra)
 
 
 def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_kind : str = "kick", slim_k : int = 16) -> dict :
@@ -120,9 +156,9 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
             if basin_min < best_key :
                 best = sol.copy() ; best_key = basin_min ; trace.append((time.process_time() - t0 - uncharged, best.makespan))
         node = basin[rng.randrange(len(basin))]
-        if kind.startswith("oracle") :
-            (move, sol, dt, others) = best_move(adapter, node, rng)
-            if kind == "oracle-free" : uncharged += others
+        if kind in ORACLES :
+            (move, sol, dt, others) = oracle_step(kind, adapter, basin, rng)
+            if kind != "oracle" : uncharged += others
         else :
             move = ctrl.pick() ; sol = node.copy()
             t = time.process_time() ; adapter.apply_move(move, sol) ; dt = time.process_time() - t
@@ -145,7 +181,7 @@ def run_one(instance_path : str, kind : str, seed : int, seconds : float, jump_k
 
 def cmd_run(a) -> None :
     kinds = a.controllers or (["random", "roulette", "bandit"] + [f"only:{k}" for k in range(len(MOVE_NAMES))])
-    valid = {"random", "roulette", "bandit", "oracle", "oracle-free"} | {f"only:{k}" for k in range(len(MOVE_NAMES))}
+    valid = {"random", "roulette", "bandit"} | set(ORACLES) | {f"only:{k}" for k in range(len(MOVE_NAMES))}
     unknown = [k for k in kinds if k not in valid]
     if unknown :
         sys.exit(f"unknown controllers {unknown}; choose from {sorted(valid)}")
