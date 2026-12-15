@@ -74,6 +74,20 @@ class HyperHeuristic(Algorithm):
         self.temperature = 2
         self.maxPSGsamples = 32 # This is the maximal number of samples in history
         self.maxPSGsolutions = 96 # This is the maximal number of nodes in one search graph
+        # After each jump, descend the new basin's root with up to this many first-improvement
+        # sweeps over all moves (no network), storing kept steps as a chain. 0 = off.
+        self.descendRootSweeps = 0
+        # Ablation: no network moves at all; jump again right after the descent.
+        self.descendRootNoNetwork = False
+        # Iterations charged per basin in the ablation, for the jump's iteration-based switches.
+        self.noNetworkIterPerBasin = 21
+        # Diagnostic (stage-0 check H0(a)): who picks (solution, move) inside a basin.
+        # 'network' is the normal search; see core/stall_policy.py for the others.
+        self.stallPolicy = "network"
+        self.stallCandidates = 4      # oracles: lowest-key solutions of the basin they look at
+        self.stallFree = False        # oracles: keep their lookahead time off the clock
+        self.stallWallLimit = float('inf') # free oracles: stop at this wall time anyway
+        self.stallCapped = False
         self.focusePeriod  = 2
         self.alwaysAccept = True
         ## The ML related parameter
@@ -332,6 +346,74 @@ class HyperHeuristic(Algorithm):
             self.history.update(nId - 1, heuristicIndex, self.adapter.embed(tmp_sol))
     
 
+    def searchKey(self, solution) -> float :
+        f = getattr(self.adapter, "search_key", None)
+        return float(f(solution)) if f is not None else float(self.adapter.embed(solution).u[0, 0])
+
+    def descendRoot(self, root) :
+        """First-improvement sweeps over all moves from the active basin's root, compared on
+        the search key. Each kept step is stored as the child of the previous one, like the
+        warm-start chain. Returns the search key of the last kept solution (the chain's minimum)."""
+        current = self.adapter.new_solution(self.rand)
+        self.adapter.copy_into(current, root)
+        key = self.history.get_cost(len(self.history) - 1)[0]
+        parent = 0
+        for _ in range(self.descendRootSweeps) :
+            improved = False
+            for move_id in range(self.adapter.n_moves) :
+                trial = self.adapter.new_solution(self.rand)
+                self.adapter.copy_into(trial, current)
+                self.adapter.set_rng(trial, self.rand) # copy_into also copies the source's generator, which is None for a beam landing
+                self.adapter.apply_move(move_id, trial)
+                trial_key = self.searchKey(trial)
+                if trial_key < key :
+                    self.history.update(parent, move_id, self.adapter.embed(trial))
+                    parent = int(self.history[-1].n[0]) - 1
+                    (current, key, improved) = (trial, trial_key, True)
+                    if self.history[-1].n[0] >= self.history.MAX_SOLUTIONS :
+                        return key
+            if not improved :
+                break
+        return key
+
+    def stallChoice(self) :
+        """(local_area, node, move) chosen by the diagnostic policy, like predictMove.
+        (-1, -1, -1) when no candidate is left."""
+        basin = len(self.history) - 1
+        keys = np.asarray(self.history.get_cost(basin))
+        local_area = int(sum(int(self.history[i].n[0]) for i in range(basin)))
+        get = lambda i : self.history.get_solution(basin, i, self.adapter.new_solution(self.rand))
+        choice = self.stall.choose(get, keys, self.rand)
+        if choice is None :
+            return (-1, -1, -1)
+        (node, move) = choice
+        self.stall.tried.add((node, move))
+        return (local_area, local_area + node, move)
+
+    def stallStep(self, parent : int, move : int, sol) :
+        """Apply the chosen move with its rollout seed, store it, then sweep once (the same in
+        every diagnostic arm) and store the kept steps as a chain below it."""
+        self.stall.apply(sol, move)
+        key_move = self.searchKey(sol)
+        self.history.update(parent, move, self.adapter.embed(sol))
+        key = self.stallDescend(sol, key_move)
+        self.stall.check(key_move, key)
+
+    def stallDescend(self, sol, key : float) -> float :
+        """Sweep from sol (the basin's newest solution) until a sweep makes no improvement, so
+        the next decision is taken at a stall; kept steps are stored as a chain. Returns the
+        last key."""
+        steps = True
+        while steps and self.history[-1].n[0] < self.history.MAX_SOLUTIONS :
+            steps = self.stall.sweep_chain(sol)
+            for (m, trial, key) in steps :
+                self.history.update(int(self.history[-1].n[0]) - 1, m, self.adapter.embed(trial))
+                if self.history[-1].n[0] >= self.history.MAX_SOLUTIONS :
+                    break
+            if steps :
+                sol = steps[-1][1]
+        return key
+
     def accept(self, current, tmp):
         
         if (self.alwaysAccept):
@@ -389,13 +471,31 @@ class HyperHeuristic(Algorithm):
         indx_min = np.argmin(self.history.get_cost(len(self.history) - 1))
         self.bestValue = self.history.get_cost(len(self.history) - 1)[indx_min] ; self.bestRoute = self.history.get_route(len(self.history) - 1, indx_min) # ToDo: save best solution in the history
         local_minimums = [self.bestValue,]
+        noNetwork = self.descendRootNoNetwork and self.descendRootSweeps > 0
+        if noNetwork :
+            no_update = float('inf') # no network moves: leave the warm-start basin at once
+        self.stall = None
+        if self.stallPolicy != "network" :
+            from stall_policy import StallPolicy
+            self.stall = StallPolicy(self.adapter, self.stallPolicy, self.stallCandidates, self.stallFree)
+        clockEveryIter = self.descendRootSweeps > 0 or self.stall is not None
         while not self.stoppingCriteriaMet():
             self.iter += 1
             no_update += 1
+            if clockEveryIter :
+                # with diagnostic options some iterations make no move (jumps and descents
+                # only), so the clock must advance on every iteration, not just after moves
+                self.time = time.time() - start_time - (self.stall.free_seconds if self.stall is not None else 0.)
+                if time.time() - start_time > self.stallWallLimit :
+                    self.stallCapped = True
+                    break
+                if self.stoppingCriteriaMet() :
+                    break
 
             # Heat-map agents
             if no_update >= 12 or self.history[-1].n == self.history.MAX_SOLUTIONS : # Apply heat-map
-                (sol, kind) = self.module.jump(self.history, self.bestRoute, self.iter, no_jumps, self.rand)
+                jump_iter = self.noNetworkIterPerBasin * (no_jumps + 1) if noNetwork else self.iter
+                (sol, kind) = self.module.jump(self.history, self.bestRoute, jump_iter, no_jumps, self.rand)
                 if verbose :
                     if kind == "beam" : print("Constrained beam search at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
                     else              : print("jump at iteration : ", self.iter, "new cost :", self.adapter.cost(sol))
@@ -404,12 +504,33 @@ class HyperHeuristic(Algorithm):
                 local_minimums.append(self.history.get_cost(len(self.history) - 1)[0])
                 if local_minimums[-1] < self.bestValue :
                     self.bestValue = local_minimums[-1] ; self.bestRoute = self.history.get_route(len(self.history) - 1, 0) # ToDo: save best solution in the history
-                no_update = 0
+                if self.descendRootSweeps > 0 :
+                    key = self.descendRoot(sol)
+                    if key < local_minimums[-1] :
+                        local_minimums[-1] = key
+                        if key < self.bestValue :
+                            last = self.history[-1].n[0] - 1
+                            self.bestValue = self.history.get_cost(len(self.history) - 1)[last] ; self.bestRoute = self.history.get_route(len(self.history) - 1, last)
+                if self.stall is not None :
+                    # the first decision of the basin must also come at a stall
+                    last = int(self.history[-1].n[0]) - 1
+                    end = self.history.get_solution(len(self.history) - 1, last, self.adapter.new_solution(self.rand))
+                    key = self.stallDescend(end, self.history.get_cost(len(self.history) - 1)[last])
+                    if key < local_minimums[-1] :
+                        local_minimums[-1] = key
+                        if key < self.bestValue :
+                            last = self.history[-1].n[0] - 1
+                            self.bestValue = self.history.get_cost(len(self.history) - 1)[last] ; self.bestRoute = self.history.get_route(len(self.history) - 1, last)
+                    self.stall.new_basin()
+                no_update = float('inf') if noNetwork else 0
                 no_jumps += 1
             # Hyper-heuristic agent
             else                                                                      : # Apply move
                 # Construct the solution
-                (local_area, predictedNode, predictedMove) = self.predictMove(type="PSG2")
+                if self.stall is not None :
+                    (local_area, predictedNode, predictedMove) = self.stallChoice()
+                else :
+                    (local_area, predictedNode, predictedMove) = self.predictMove(type="PSG2")
                 if local_area == -1 and predictedNode == -1 and predictedMove == -1 :
                     # We are at the local minimum, no local steps around - force a jump
                     no_update = float('inf')
@@ -418,10 +539,12 @@ class HyperHeuristic(Algorithm):
                 # Apply the move (heuristic on the selected sol)
                 sol = self.adapter.new_solution(self.rand)
                 sol = self.history.get_solution(len(self.history) - 1, predictedNode - local_area, sol)
-                self.adapter.apply_move(predictedMove, sol)
-
-                # Save the new result in the history
-                self.history.update(predictedNode - local_area, predictedMove, self.adapter.embed(sol))
+                if self.stall is not None :
+                    self.stallStep(predictedNode - local_area, predictedMove, sol)
+                else :
+                    self.adapter.apply_move(predictedMove, sol)
+                    # Save the new result in the history
+                    self.history.update(predictedNode - local_area, predictedMove, self.adapter.embed(sol))
 
                 # Get the cost and classify it
                 costs = self.history.get_cost(len(self.history) - 1)
@@ -438,7 +561,7 @@ class HyperHeuristic(Algorithm):
                 else :
                     whatHappend = "Pass"
 
-                self.time = time.time() - start_time
+                self.time = time.time() - start_time - (self.stall.free_seconds if self.stall is not None else 0.)
                 if verbose :
                     self.print(self.toTable(f"{self.time:.2f}", 12) + "|" +
                                self.toTable(str(self.iter), 10) + "|" +
