@@ -70,30 +70,56 @@ def cmd_run(args) :
             if (k + 1) % 50 == 0 : print(f"{k + 1}/{len(tasks)}", flush=True)
 
 
+def verdict(rs, lo : str, hi : str) -> str :
+    """Pre-registered P0 rule for one cell (docs/ideas/binpacking-p0.md)."""
+    room = lambda c : sum(r["at"][c]["bins"] - r["lb"] >= 1 for r in rs)
+    big = sum(r["at"][hi]["bins"] - r["lb"] >= 2 for r in rs)
+    tags = []
+    if 100 * (room(lo) - room(hi)) / len(rs) > 10 : tags.append("shrinking")
+    keep = 2 * room(hi) >= len(rs) and np.median([r["lb"] for r in rs]) >= 20
+    tags.append(("firm" if 5 * big >= len(rs) else "kept") if keep else "dropped")
+    return " ".join(tags)
+
+
 def cmd_report(args) :
     recs = [json.loads(l) for l in open(args.path)]
     cps = sorted({int(c) for r in recs for c in r["at"]})
-    hi = str(cps[-1])
+    (lo, hi) = (str(cps[0]), str(cps[-1]))
     cells = collections.defaultdict(list)
     for r in recs : cells[(r["cls"], r["n"])].append(r)
-    head = ["class", "n", "inst", "bins (mean LB)"] + [f"room @{c}" for c in cps] + \
-           [f"gap 0/1/2+ @{hi}", f"excess % @{hi}", "LB by (L0/L1/L2/DFF)", f"CPU s @{hi}", "shelf lost (better)"]
+    head = ["class", "n", "inst", "median LB"] + [f"room @{c}" for c in cps] + \
+           [f"gap 0/1/2+ @{lo}", f"gap 0/1/2+ @{hi}", f"excess % @{hi}", "LB by L0/L1/L2/DFF", "early stop",
+            "last impr. (median)", "best by blf/fbs/fff", "ms per start", "shelf lost (better)", "verdict"]
     print("| " + " | ".join(head) + " |")
     print("|" + "---|" * len(head))
+    kept = []
     for (cls, n) in sorted(cells) :
         rs = cells[(cls, n)]
         lbs = np.array([r["lb"] for r in rs])
-        row = [str(cls), str(n), str(len(rs)), f"{lbs.mean():.1f}"]
+        row = [str(cls), str(n), str(len(rs)), f"{np.median(lbs):.0f}"]
         for c in cps :
             row.append(str(sum(r["at"][str(c)]["bins"] - r["lb"] >= 1 for r in rs)))
-        gaps = np.array([r["at"][hi]["bins"] - r["lb"] for r in rs])
-        row.append(f"{(gaps == 0).sum()}/{(gaps == 1).sum()}/{(gaps >= 2).sum()}")
+        for c in (lo, hi) :
+            gaps = np.array([r["at"][c]["bins"] - r["lb"] for r in rs])
+            row.append(f"{(gaps == 0).sum()}/{(gaps == 1).sum()}/{(gaps >= 2).sum()}")
         row.append(f"{100 * (gaps / lbs).mean():.2f}")
         by = collections.Counter(r["lb_by"].split(":")[0] for r in rs)
         row.append("/".join(str(by.get(k, 0)) for k in ("L0", "L1", "L2", "DFF")))
-        row.append(f"{np.mean([r['at'][hi]['cpu'] for r in rs]):.2f}")
+        row.append(str(sum(r["starts_run"] < int(hi) for r in rs)))
+        row.append(f"{np.median([r['last_improvement'] for r in rs]):.0f}")
+        org = collections.Counter(r["best_origin"] for r in rs)
+        row.append("/".join(str(org.get(k, 0)) for k in ("blf", "fbs", "fff")))
+        row.append(f"{1000 * np.mean([r['cpu_per_start'] for r in rs]):.2f}")
         row.append(f"{sum(sum(r['lost'].values()) for r in rs)} ({sum(r['lost_better'] for r in rs)})")
+        v = verdict(rs, lo, hi)
+        row.append(v)
+        if "dropped" not in v : kept.append((cls, n, v, sum(r["at"][hi]["bins"] - r["lb"] >= 1 for r in rs)))
         print("| " + " | ".join(row) + " |")
+    firm = sum("firm" in v for (_, _, v, _) in kept)
+    total = sum(k for (*_, k) in kept)
+    ok = len(kept) >= 4 and len({c for (c, *_) in kept}) >= 2 and len({n for (_, n, *_) in kept}) >= 2 and total >= 150 and firm >= 1
+    print(f"\nkept cells {len(kept)} (firm {firm}), classes {sorted({c for (c, *_) in kept})}, sizes {sorted({n for (_, n, *_) in kept})}, "
+          f"instances with room in kept cells {total}; proceed past P0: {'yes' if ok else 'no'}")
 
 
 def main() :
