@@ -106,8 +106,10 @@ bins than the best solution at that moment).
   for G1 is therefore weak, and the floor must beat it clearly.
 - **Level layouts mostly do not survive re-decoding**, but rarely matter: in 28 of
   1,500 instances some lost level layout had fewer bins than the best solution so far,
-  14 of them in class 6, which is dropped anyway. None of the kept cells loses more
-  than 2 such instances.
+  14 of them in class 6, which is dropped anyway. Among kept cells, class 10 at 500
+  items has 6 such instances and the others at most 2. The search works in the
+  bottom-left fill space, so those level layouts are outside it; this does not change
+  any verdict (every class 10 instance at 500 items has a gap of 2 or more).
 - **Cost.** 0.3 to 4 ms per start in kept cells; 14 to 16 ms in classes 2, 4 and 6 at
   500 items (many items per bin), which confirms they are costly and dropped.
 
