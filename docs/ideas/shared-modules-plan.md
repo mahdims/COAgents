@@ -478,8 +478,11 @@ count the instances where the best constructive solution is above the bound by a
 least one unit of the objective. If few have room, stop here.
 
 **G0. Resolution and pre-registration.** An A/A run of the floor (same code,
-different seeds) fixes the smallest difference the instance set can resolve. "The
-threshold" below is the larger of 0.3 pp and twice the A/A half-width. Before any
+different seeds) fixes the smallest difference the instance set can resolve. Every
+effect in the gate is a paired difference of the primary metric, which is a mean
+relative gap in percentage points (pp), with a 95 % interval clustered by instance.
+"The threshold" below is the larger of 0.3 pp and twice the A/A half-width in that
+unit. Before any
 oracle runs, the following are written down and not changed afterwards: the primary
 metric, the instance classes and sizes, two budgets taken from the floor's anytime
 curve, and one pooled primary comparison per decision site.
@@ -504,8 +507,10 @@ to branch from, both, move plus descent, when to leave; for the jump: which stor
 solution, best of k landings after descent. Where moves are randomised, an oracle
 that keeps the best of several trials also gets free resampling, so each oracle is
 compared with a control that keeps the best of the same number of draws of one random
-choice. Headroom is the oracle minus that control. A site passes when the lower end
-of the interval of its headroom clears the threshold, at both budgets.
+choice. All metrics are minimised, so headroom is the control's value minus the
+oracle's (positive means the oracle is better), as in section 7. A site passes when
+the lower end of the interval of its headroom is at least the threshold, at both
+budgets.
 
 **G4. Worth more than time.** The headroom of a passing site is expressed as a CPU
 multiple on the floor's anytime curve. Below 1.5 the site is not worth a network.
@@ -534,9 +539,9 @@ tested" means the arm does not exist yet):
 | G0 | Not run in this form; 0.3 pp taken from earlier A/A runs | Not run in this form (the existing A/A reused seeds) |
 | G1 | Not tested as written: no roulette or static-mix arm; the floor (three sweeps and jump) is 1.49 % from HGS at the same budget | Not tested as written: uniform random leads roulette and bandit on 30 benchmark runs; no sweep arm, no reference |
 | G2 | Not tested: no single-operator arms | Long tabu alone is 0.61 pp from the floor; without it the floor loses 2.08 pp; it takes 70 % of CPU. Flagged: one move carries the search |
-| G3 | Fails as now written: free oracles -0.23 and -0.32 ± 0.08 against the bar, lower end below 0.3; gated oracles -0.07 and -0.12; no resampling control was run | Fails: all oracles tie with random |
+| G3 | Fails as now written: headroom of the free oracles 0.23 and 0.32 ± 0.08 pp over the bar, lower end below 0.3; gated oracles 0.07 and 0.12; no resampling control was run | Fails: all oracles tie with random |
 | G4 | Not computed | Ten times the CPU buys 0.43 pp; nothing to compare |
-| G5 | Fails: -0.14 on CVRP and +0.21 on VRPTW at 18 ms | Not reached |
+| G5 | Fails: headroom 0.14 pp on CVRP and -0.21 on VRPTW at 18 ms | Not reached |
 | Outcome | Not admitted; the trained head confirmed it (+0.41) | Not admitted |
 
 The home problem does not clear the gate on the move side. The cells marked "not
@@ -564,9 +569,17 @@ for routing is filled when the closed-loop H0(c) result arrives.
   direction. Candidates: the fill of the weakest bin, or one minus the normalised sum
   of squared fills, which also moves when the weakest bin is not touched. Chosen at
   P0 by which gives the stronger floor.
-- **Primary metric.** The number of bins, compared by a paired test on the instances
-  where two arms differ (sign or permutation test), with the mean relative excess
-  over the bound reported beside it. The fractional key is never used as the metric.
+- **Primary metric and effect size.** The metric is the relative excess of bins over
+  the lower bound, 100 x (bins - bound) / bound, averaged over the pre-registered
+  instances. It is built from bin counts only; the fractional key is never part of
+  it. An effect is the paired difference of that mean between two arms, in pp, with a
+  95 % bootstrap interval clustered by instance, and it is this number that is
+  compared with the threshold of G0. Because the per-instance differences are whole
+  bins and mostly zero, a sign test on the instances where the arms differ is
+  reported beside every effect; a site passes only if the interval clears the
+  threshold and the sign test agrees in direction at the 5 % level. G0's A/A gives
+  the half-width in pp for this set; if twice that exceeds 1 pp, the set is enlarged
+  before any oracle runs.
 - **References for G1.** Multi-start randomised constructive heuristics at equal CPU
   (finite first fit, finite best strip, bottom-left fill with random orders); and one
   published metaheuristic on the published 500 instances (the tabu search of Lodi,
