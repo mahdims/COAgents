@@ -30,9 +30,17 @@ Everything is single-threaded, process CPU time, one instance per worker.
 ## Result: P0 passes
 
 12 of the 30 cells are kept (8 of them firm), in classes 3, 5, 7, 8 and 10 and at all
-three sizes, with 509 instances that have at least one bin of room. The pre-registered
-rule to proceed past P0 (at least 4 kept cells, 2 classes, 2 sizes, 150 instances, one
-firm cell) is met. Bin packing goes on to the adapter and G0.
+three sizes, with 507 instances that have at least one bin of room (class 3 at 100
+items counted at 30,000 starts, where 28 have room). The pre-registered rule to proceed
+past P0 (at least 4 kept cells, 2 classes, 2 sizes, 150 instances, one firm cell) is
+met, so the rule says proceed to the adapter and G0.
+
+The verdict does not rest on class 10, whose bound is the weakest (below): without it
+there are still 10 kept cells, 6 firm, with 407 instances with room.
+
+Room is small. Mean excess over the bound in kept cells is 1.2 to 4.7 %, and at 100
+and 200 items most room is exactly one bin. The cells where differences between arms can
+be resolved in bins are those at 500 items.
 
 | class | sizes kept | verdict |
 |---|---|---|
@@ -96,13 +104,16 @@ bins than the best solution at that moment).
 - **The count is an upper bound on room.** A gap can come from a weak heuristic or from
   a loose bound. Two things limit the second: the bound is the best of four (the dual
   feasible function bound is strictly above L0, L1 and L2 on 71 to 90 % of instances of
-  classes 1, 3, 5, 7, 8 and 9), and in the firm cells 30 to 50 of 50 instances have a
+  classes 1, 3, 5, 7, 8 and 9), and in the firm cells 13 to 50 of 50 instances have a
   gap of 2 or more. Class 10 is the weak spot: its bound is almost always the
   continuous one, so part of its 3.6 to 5.4 % excess may be bound looseness.
 - **Random restarts add little.** The best solution is a bottom-left fill first fit
   in 1,482 of 1,500 instances, and it mostly comes from the 15 sorted orders; random
-  orders improved the count on 0 to 61 of 150 instances per class. Room barely moves
-  from 300 to 3,000 starts except on class 3 at 100 items. The constructive reference
+  orders improved the count on 0 to 61 of 150 instances per class. The share with a gap of
+  at least one bin is stable from 300 to 3,000 starts in the firm cells, but the
+  number with a gap of 2 or more was still falling (class 7 at 500 items 40 to 32,
+  class 8 at 500 items 34 to 24, class 10 at 200 items 23 to 18, class 7 at 200 items 12
+  to 6). The 2+ counts are therefore an upper bound on large room. The constructive reference
   for G1 is therefore weak, and the floor must beat it clearly.
 - **Level layouts mostly do not survive re-decoding**, but rarely matter: in 28 of
   1,500 instances some lost level layout had fewer bins than the best solution so far,
@@ -117,9 +128,12 @@ bins than the best solution at that moment).
 
 - The search key's tie-break (section 11.4) is chosen by the stronger floor, which
   needs moves; it is left to the adapter stage.
-- No calibration on the published instances (report-only, not available offline): the
+- No calibration on the published instances (report-only; they were not downloaded): the
   share of instances where the bound equals the best known value per class is not
   known, so bound strength is judged from the gap distribution only.
+- The class definitions in the generator were written from the literature and not yet
+  checked line by line against Berkey and Wang (1987) and Martello and Vigo (1998); the
+  copies fetched could not be read as text.
 
 Raw records: `agents/workstreams/binpacking-gate/reports/2026-12-16_p0.jsonl` and
 `2026-12-16_p0_ext_c3n100.jsonl` (outside the repository).
@@ -128,13 +142,14 @@ Raw records: `agents/workstreams/binpacking-gate/reports/2026-12-16_p0.jsonl` an
 
 - Generator: Berkey and Wang classes 1 to 6 and Martello and Vigo classes 7 to 10, with
   the class definitions written in the module docstring. They were written from the
-  literature without network access; the published instance files were not used and
-  the definitions were not checked against them.
+  literature; the published instance files were not used and the definitions were not
+  checked against them (see "Not settled here").
 - Decoder (`problems/binpacking/decoder.py`): exact bottom-left fill (lowest, then
   leftmost feasible position over all corner candidates, so holes are filled). A
   solution is the item-to-bin assignment plus the order in each bin.
 - Lower bound (`problems/binpacking/bounds.py`): the best of the continuous bound,
-  Martello and Vigo L1, an L2(p, q) bound and Fekete and Schepers dual feasible
+  Martello and Vigo L1, a simplified L2(p, q) bound in the style of Martello and Vigo
+  (not their published L2) and Fekete and Schepers dual feasible
   function products. `tests/test_binpacking.py` checks on 300 small instances that the
   bound never exceeds the brute-force optimum over bottom-left-fill solutions.
 - Constructives: bottom-left fill first fit, finite first fit and finite best strip,

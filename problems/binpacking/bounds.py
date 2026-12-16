@@ -5,7 +5,7 @@
           side, so their heights form a one-dimensional problem; the
           Martello-Toth L2 bound of that problem, and the same with the roles of
           width and height swapped
-    L2    Martello and Vigo style bound for parameters p <= W/2, q <= H/2: items
+    L2    simplified Martello and Vigo style bound (not their published L2) for p <= W/2, q <= H/2: items
           larger than half the bin in both sides need a bin each; items with
           w >= p and h >= q fit neither beside nor above an item with
           w > W - p and h > H - q, so they go into the free area of the other
