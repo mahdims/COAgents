@@ -70,19 +70,27 @@ def cmd_run(args) :
             if (k + 1) % 50 == 0 : print(f"{k + 1}/{len(tasks)}", flush=True)
 
 
-def verdict(rs, lo : str, hi : str) -> str :
-    """Pre-registered P0 rule for one cell (docs/ideas/binpacking-p0.md)."""
+def shrinking(rs, lo : str, hi : str) -> bool :
+    """Room (gap >= 1) falls by more than 10 points of the instances from lo to hi starts."""
     room = lambda c : sum(r["at"][c]["bins"] - r["lb"] >= 1 for r in rs)
+    return 100 * (room(lo) - room(hi)) / len(rs) > 10
+
+
+def verdict(rs, hi : str) -> str :
+    """Pre-registered keep rule for one cell, judged at `hi` starts (docs/ideas/binpacking-p0.md)."""
+    room = sum(r["at"][hi]["bins"] - r["lb"] >= 1 for r in rs)
     big = sum(r["at"][hi]["bins"] - r["lb"] >= 2 for r in rs)
-    tags = []
-    if 100 * (room(lo) - room(hi)) / len(rs) > 10 : tags.append("shrinking")
-    keep = 2 * room(hi) >= len(rs) and np.median([r["lb"] for r in rs]) >= 20
-    tags.append(("firm" if 5 * big >= len(rs) else "kept") if keep else "dropped")
-    return " ".join(tags)
+    keep = 2 * room >= len(rs) and np.median([r["lb"] for r in rs]) >= 20
+    return ("firm" if 5 * big >= len(rs) else "kept") if keep else "dropped"
 
 
 def cmd_report(args) :
     recs = [json.loads(l) for l in open(args.path)]
+    # Extension runs (more starts on the cells whose room was still shrinking) decide those cells
+    ext = collections.defaultdict(list)
+    for path in args.ext or [] :
+        for l in open(path) :
+            r = json.loads(l) ; ext[(r["cls"], r["n"])].append(r)
     cps = sorted({int(c) for r in recs for c in r["at"]})
     (lo, hi) = (str(cps[0]), str(cps[-1]))
     cells = collections.defaultdict(list)
@@ -92,7 +100,7 @@ def cmd_report(args) :
             "last impr. (median)", "best by blf/fbs/fff", "ms per start", "shelf lost (better)", "verdict"]
     print("| " + " | ".join(head) + " |")
     print("|" + "---|" * len(head))
-    kept = []
+    kept = [] ; pending = []
     for (cls, n) in sorted(cells) :
         rs = cells[(cls, n)]
         lbs = np.array([r["lb"] for r in rs])
@@ -111,15 +119,24 @@ def cmd_report(args) :
         row.append("/".join(str(org.get(k, 0)) for k in ("blf", "fbs", "fff")))
         row.append(f"{1000 * np.mean([r['cpu_per_start'] for r in rs]):.2f}")
         row.append(f"{sum(sum(r['lost'].values()) for r in rs)} ({sum(r['lost_better'] for r in rs)})")
-        v = verdict(rs, lo, hi)
+        if not shrinking(rs, lo, hi) :
+            v = verdict(rs, hi) ; judged = (rs, hi)
+        elif (cls, n) in ext and len(ext[(cls, n)]) == len(rs) :
+            ers = ext[(cls, n)] ; ehi = str(max(int(c) for c in ers[0]["at"]))
+            v = f"shrinking, {verdict(ers, ehi)} at {ehi}" ; judged = (ers, ehi)
+        else :
+            v = "shrinking, pending extension" ; judged = None ; pending.append((cls, n))
         row.append(v)
-        if "dropped" not in v : kept.append((cls, n, v, sum(r["at"][hi]["bins"] - r["lb"] >= 1 for r in rs)))
+        if judged is not None and "dropped" not in v :
+            (jr, jc) = judged
+            kept.append((cls, n, v, sum(r["at"][jc]["bins"] - r["lb"] >= 1 for r in jr)))
         print("| " + " | ".join(row) + " |")
     firm = sum("firm" in v for (_, _, v, _) in kept)
     total = sum(k for (*_, k) in kept)
     ok = len(kept) >= 4 and len({c for (c, *_) in kept}) >= 2 and len({n for (_, n, *_) in kept}) >= 2 and total >= 150 and firm >= 1
     print(f"\nkept cells {len(kept)} (firm {firm}), classes {sorted({c for (c, *_) in kept})}, sizes {sorted({n for (_, n, *_) in kept})}, "
-          f"instances with room in kept cells {total}; proceed past P0: {'yes' if ok else 'no'}")
+          f"instances with room in kept cells {total}; proceed past P0: {'yes' if ok else 'no'}"
+          + (f" (cells pending their extension, not counted: {pending})" if pending else ""))
 
 
 def main() :
@@ -135,6 +152,7 @@ def main() :
     a.add_argument("--out", required=True)
     b = sub.add_parser("report")
     b.add_argument("path")
+    b.add_argument("--ext", nargs="*", help="extension runs that decide the cells whose room was still shrinking")
     args = ap.parse_args()
     (cmd_run if args.cmd == "run" else cmd_report)(args)
 

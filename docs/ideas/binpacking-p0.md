@@ -128,6 +128,12 @@ bins than the best solution at that moment).
 
 - The search key's tie-break (section 11.4) is chosen by the stronger floor, which
   needs moves; it is left to the adapter stage.
+- The bound test compares with the brute-force optimum over bottom-left-fill solutions,
+  which is at least the true optimum, so it shows that the bound is valid for those
+  instances only up to that gap; it does not show how tight the bound is.
+- The table above is produced with
+  `p0_room.py report 2026-12-16_p0.jsonl --ext 2026-12-16_p0_ext_c3n100.jsonl`; without
+  the extension file class 3 at 100 items shows as pending and is not counted.
 - No calibration on the published instances (report-only; they were not downloaded): the
   share of instances where the bound equals the best known value per class is not
   known, so bound strength is judged from the gap distribution only.
