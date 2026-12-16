@@ -329,6 +329,20 @@ def cmd_curve(a) :
         print(f"{t:8.2f} s  {np.mean([100. * (at(r['trace'], t) - r['lb']) / r['lb'] for r in recs]):.3f} %  bins {np.mean([at(r['trace'], t) for r in recs]):.3f}")
 
 
+def cmd_aa(a) :
+    """A/A resolution: the same arm under two seeds, per instance difference in excess (pp)."""
+    recs = [json.loads(l) for f in a.files for l in open(f)]
+    recs = [r for r in recs if r["arm"] == a.arm]
+    (s0, s1) = a.seeds
+    by = collections.defaultdict(dict)
+    for r in recs : by[(r["cls"], r["n"], r["index"])][r["seed"]] = r
+    for b in [str(x) for x in recs[0]["budgets"]] :
+        d = np.array([100. * (v[s0]["bins"][b] - v[s1]["bins"][b]) / v[s0]["lb"] for v in by.values() if s0 in v and s1 in v])
+        (m, h) = interval(d)
+        print(f"budget {b:>5s} s: {len(d)} instances, mean {m:+.3f} pp, 95 % half-width {h:.3f} pp, differ on {(d != 0).sum()}; "
+              f"threshold max(0.3, 2 x {h:.3f}) = {max(0.3, 2 * h):.3f} pp")
+
+
 def cmd_tune_mix(a) :
     """Static mix from random-arm runs: weights follow new basin minima per CPU second of each move."""
     recs = [json.loads(l) for f in a.files for l in open(f) if json.loads(l)["arm"] == "random"]
@@ -350,9 +364,10 @@ def main() :
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 3))
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+") ; s.add_argument("--base", default="random") ; s.add_argument("--cells", nargs="*")
     c = sub.add_parser("curve") ; c.add_argument("files", nargs="+") ; c.add_argument("--arm", default="random") ; c.add_argument("--times", nargs="+", type=float, required=True)
+    q = sub.add_parser("aa") ; q.add_argument("files", nargs="+") ; q.add_argument("--arm", default="random") ; q.add_argument("--seeds", nargs=2, type=int, default=[0, 1])
     t = sub.add_parser("tune-mix") ; t.add_argument("files", nargs="+")
     a = p.parse_args()
-    {"run" : cmd_run, "report" : cmd_report, "curve" : cmd_curve, "tune-mix" : cmd_tune_mix}[a.cmd](a)
+    {"run" : cmd_run, "report" : cmd_report, "aa" : cmd_aa, "curve" : cmd_curve, "tune-mix" : cmd_tune_mix}[a.cmd](a)
 
 
 if __name__ == "__main__" :

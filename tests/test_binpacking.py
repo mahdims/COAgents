@@ -86,7 +86,25 @@ def test_fills_holes() :
     print("decoder: fills holes, lowest then leftmost")
 
 
+def test_moves_keep_feasibility() :
+    import random
+    from problems.binpacking.adapter import BinPackingAdapter
+    for (cls, n) in ((3, 100), (5, 200), (7, 100), (10, 100)) :
+        for key in ("sqfill", "minfill") :
+            ad = BinPackingAdapter(generate_class(cls, n, 99 + cls), key)
+            sol = ad.initial_solution() ; rng = random.Random(cls)
+            for step in range(60) :
+                k0 = ad.search_key(sol)
+                if step % 15 == 14 : sol = ad.kick(sol, rng)
+                else :
+                    ad.apply_move(step % ad.n_moves, sol, rng)
+                    assert ad.search_key(sol) <= k0 + 1e-12 , "a move made the key worse"
+                assert ad.is_feasible(sol)
+    print("moves: feasible after every move and kick; no move worsens the key")
+
+
 if __name__ == "__main__" :
+    test_moves_keep_feasibility()
     test_fills_holes()
     test_constructive_valid()
     test_bounds_brute_force()
