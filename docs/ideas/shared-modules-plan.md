@@ -159,7 +159,8 @@ cost after it plus a descent. "Descent" is an adapter-level notion: by default o
 first-improvement sweep over the adapter's moves in a fixed order, which exists for any
 problem; a problem may declare a subset of cheap moves for it (on job shop the long
 tabu would be excluded). Cost: about 19 candidate moves times one sweep per expanded
-solution, so about 0.5 to 1.5 s per solution on routing and tens of seconds for a full
+solution, measured later at about 2.9 s per solution on routing (the first estimate here was 0.5 to
+1.5 s) and tens of seconds for a full
 basin. The corpus is therefore sampled (a few solutions per basin), and randomised
 moves are labelled with a fixed seed derived from the solution, as the job shop design
 already requires. The generator uses only the adapter, so it serves every problem.
@@ -390,10 +391,11 @@ Decided by Mahdi on 2026-12-14:
    capacitated network design. The choice is made later; until then no such problem is
    used for any tuning.
 
-5. **(2026-12-16) Two-dimensional bin packing is tried as the transfer problem for the
-   move network**, through the admission gate of section 11. Multicommodity network
-   design stays the untouched problem. This supersedes item 1 in so far as job shop
-   was the transfer test.
+5. **(2026-12-16) Two-dimensional bin packing is tried first as the transfer problem.**
+   It goes through the admission gate of section 11.3 before anything is trained.
+
+Proposed and not yet decided (section 11.2): job shop's new role, network design as
+the untouched problem, the fallback if bin packing fails the gate.
 
 ## 10. Risks
 
@@ -412,79 +414,111 @@ Decided by Mahdi on 2026-12-14:
 
 ### 11.1 Results since the plan was written
 
+Routing numbers are gaps in pp on the 600-instance generated set unless stated;
+"bar" is three sweeps per basin and no move network (1.49 %).
+
 | Check | Result | Source |
 |---|---|---|
-| Fair bar on routing (M0), 600 instances | Three sweeps and no network: 1.49 % gap. With the released network at stalls: +0.30 pp worse. With a random untried move at stalls: +0.41 worse | `scripts/training/h0a.py` runs, 2026-12-15 |
-| Move-choice headroom on routing, H0(a) | A free one-sweep oracle beats the bar by 0.23 pp, a free full-descent oracle by 0.32, mostly on CVRP and about zero on VRPTW. Charged at their real price both lose by more than 1.5 pp | same |
-| Network only on fresh solutions (idea 0009, on `main`) | -0.5 pp against the previous solver on two 600-instance runs, level with the no-network bar, less memory | PR 59 |
-| Job shop, all step-level oracles (move, solution, both, move plus descent, jump timing) | Tie with uniform random at 10 s on 15x15 to 30x15. The long tabu is a complete local search and takes 70 to 90 % of CPU. Splitting it creates headroom only by weakening the floor | `docs/ideas/jssp-e2-baselines.md` |
-| Landing choice on routing, H0(c), per jump, development set | Best of 4 landings after descent: +4.2 points of new bests per jump against the first landing. Picking by landing cost: +0.9. Closed-loop check running | autoresearch round 9 |
+| Fair bar (M0) | Released network at stalls: +0.30 against the bar. Random untried move at stalls: +0.41 | training-pipeline notes, `2026-12-15_routing-h0a-result.md` |
+| Move choice at stalls, free oracle, H0(a) | One-sweep lookahead -0.23 against the bar, full descent -0.32; CVRP -0.34 and -0.39, VRPTW -0.12 and -0.24 with zero inside or near the interval. Charged with its own lookahead CPU the oracle loses by more than 1.5 | same |
+| Same oracle with a stand-in for a learned head (18 ms per decision, pick among its top 3) | CVRP -0.14 ± 0.10, VRPTW +0.21 ± 0.14 | same |
+| A head actually trained for it (M6a, CVRP only, 3 h from scratch on stall states) | +0.41 ± 0.11 against the bar, worse than random untried; 54 ms per call; held-out move top-1 0.55 against 0.63 for the most frequent label. Move head on routing stopped | `2026-12-15_m6a-cvrp-result.md` |
+| "Is a network call worth making here" oracle at the call sites of the shipped solver | Charged oracle against never calling: +0.06 and +0.10; free: tie. No training | autoresearch round 7 |
+| Network only on fresh solutions (idea 0009, on `main`) | -0.5 against the previous solver on two runs, level with the no-network bar, about 30 % less memory than it | PR 59 |
+| Job shop, all step-level oracles (move, solution, both, move plus descent, jump timing) | Tie with uniform random at 10 s on 15x15 to 30x15. The long tabu takes 70 to 90 % of CPU. Splitting it creates headroom only by weakening the floor | `docs/ideas/jssp-e2-baselines.md` |
+| Landing choice, H0(c): best of 4 landings after descent against the first | +4.2 points in the share of jumps that give a new best (from 1.4 %), per jump, 24 development instances, open loop, uncharged. Returns to the incumbent and repeated minima rise too, the pattern that did not convert to gap before. Picking by landing cost gets +0.9 and was stopped. Closed-loop check running | autoresearch round 9 handoff of 2026-12-16 |
 
 Reading:
 
-- Once cheap local search does the descent, the choice of the next move has little
-  headroom on routing (at the plan's 0.3 pp threshold, and only for an oracle that is
-  free) and none on job shop. The risk listed first in section 10 has materialised
-  for the move choice.
-- Where a move is a complete local search (the job shop long tabu), a controller over
-  moves has nothing to add. Headroom for a move controller needs moves that are
-  cheap, partial and complementary, and too many options to try them all within the
-  budget.
-- The jump side shows the largest headroom seen so far (which landing to keep). It
-  was the least developed part of the plan.
+- **On routing, the home problem, the move choice does not pay.** A free oracle has
+  0.2 to 0.3 pp over the bar, a realistically priced one half of that on CVRP and less
+  than nothing on VRPTW, and the one head trained for it lost. The shipped solver
+  keeps the released network on fresh solutions, where it is level with the bar and
+  cheaper in memory; that is its measured value today.
+- **Why.** Where local search is cheap, trying moves beats choosing them. Where one
+  move is a complete local search (the job shop long tabu), there is nothing to
+  choose. A move controller needs moves that are cheap, partial and complementary,
+  and more options than the budget can try.
+- **The jump side is the open question.** H0(c) is a large effect per jump but is not
+  in the same unit as the rows above and has not been shown in closed loop.
 
 ### 11.2 What changes in the plan
 
+Decided (section 9, item 5): two-dimensional bin packing is tried first as the
+transfer problem, through the gate below.
+
+Proposed, for Mahdi to confirm:
+
 1. **Job shop** stays as the portability test of the loop and the adapter contract
-   and as a target for the jump side. It is not the transfer test of the move network.
-   The question of holding it out of pretraining (decision 1) no longer arises for
-   the move network.
+   and as a target for the jump side. It is not the transfer test of the move network,
+   so holding it out of pretraining (decision 1) no longer matters for that.
 2. **A problem becomes a transfer target only after passing the admission gate**
    (11.3), which needs a minimal adapter and no training. This is step 1 of section 7
    moved in front of all adapter-network, corpus and training work.
-3. **Two-dimensional bin packing is the first candidate** (decision 5). Network design
-   stays untouched.
-4. **Weight shifts to the jump-side decisions** of section 5.3 (from which solution,
-   which candidate), in line with H0(c). Card M6c moves ahead of M6a and M6b. The
-   same oracles are run on job shop and on bin packing, so that the jump decisions
-   have their own cross-problem headroom table.
-5. **Proposed fallback, not yet decided:** if bin packing fails the gate for the move
-   choice, the search for a far-transfer problem for the move network stops. The
-   move network stays in the method as a module shared across the routing family, and
-   the cross-problem claim rests on the loop, the adapter contract and the jump
-   decisions that pass their gates.
+3. **Network design stays the untouched problem.**
+4. **If the closed-loop H0(c) check on routing passes**, card M6c (ranking jump
+   landings) moves ahead of the move-side cards, and the jump-side oracles are run on
+   job shop and bin packing so that the jump decisions get their own cross-problem
+   table. If it does not pass, no part of the shared module has shown headroom on
+   routing beyond what is shipped, and the plan is re-examined before any training.
+5. **Fallback.** If bin packing fails the gate for the move choice, the search for a
+   far-transfer problem for the move network stops. The network stays in the method
+   on routing, shared across the routing family, and the cross-problem claim rests on
+   the loop, the adapter contract and any jump decision that passes its gate.
 
 ### 11.3 Admission gate for a new problem
 
-Everything below runs on generated development instances with fresh seeds, on one CPU
-core, with paired intervals clustered by instance. Published benchmarks are for
-reporting only.
+Everything runs on generated development instances with fresh seeds, on one CPU core,
+with paired intervals clustered by instance. Published benchmarks are report-only.
+
+**G0. Resolution.** Before any oracle: an A/A run of the floor (same code, different
+seeds) on the planned instance set fixes the primary metric and the smallest
+difference the set can resolve. The threshold used below, written "the threshold", is
+the larger of 0.3 pp and twice the A/A half-width. (0.3 pp came from routing; it is
+not assumed to carry over.)
 
 **G1. Sound floor.** The floor is the best of: uniform random move choice, adaptive
 roulette, and repeated first-improvement sweeps, all with the same jump. It must be
-within a stated distance of a known reference heuristic for the problem, so that
-headroom is not made by a weak floor. Changing the move set to create headroom is
-allowed only if the new floor is within 0.15 pp of the old one.
+at least as good as a named reference heuristic from the problem's literature at the
+same budget, so that headroom is not made by a weak floor. A change to the move set
+is allowed only if the new floor is not worse than the old one by more than half the
+threshold.
 
-**G2. No move is the whole search.** No single move used alone comes within 0.5 pp of
-the floor, and no move takes more than half of the floor's CPU.
+**G2. No move is the whole search.** No single move used alone comes within the
+threshold of the floor **or** takes more than half of the floor's CPU.
 
 **G3. Free oracles.** At each decision site the oracle is compared with the floor at
 zero charged cost: next move, solution to branch from, both, move plus descent, when
-to leave, and for the jump: which stored solution, best of k landings after descent.
-A site passes with a gain of at least 0.3 pp whose interval excludes zero.
+to leave; and for the jump: which stored solution, best of k landings after descent.
+A site passes with a gain of at least the threshold whose interval excludes zero.
 
 **G4. Worth more than time.** The gain of a passing site is also expressed as a CPU
-multiple from the floor's anytime curve (how much more CPU the floor needs to match
-it). A site whose gain a 1.5 times longer run would match is not worth a network.
+multiple on the floor's anytime curve (how much more CPU the floor needs to match
+it). Below a multiple of 1.5 the site is not worth a network.
 
-**G5. Price.** The oracle is rerun with a per-decision charge equal to a realistic
-network call. The site is admitted if the gain survives that charge.
+**G5. Price.** The oracle is rerun with a per-decision charge equal to a measured
+network call and a top-3 pick in place of the exact best. The site is admitted if at
+least the threshold survives.
 
-Outcome per site: admitted, or not. A problem is a transfer target for the move
-network if a move-side site is admitted, and for the jump decisions if a jump-side
-site is. Only then are the adapter network, the corpus and the scorecard of section 7
-built for it.
+A problem is a transfer target for the move network if a move-side site is admitted,
+and for the jump decisions if a jump-side site is. Only then are the adapter network,
+the corpus and the scorecard of section 7 built for it.
+
+**The gate applied to the two problems with known answers:**
+
+| | Routing, move side | Job shop, move side |
+|---|---|---|
+| G1 floor | Passes: three sweeps and jump, 1.49 % | Passes: uniform random beats roulette and bandit |
+| G2 | Passes: no single operator dominates | **Fails on the CPU clause**: the long tabu alone is 0.61 pp from the floor (passes the first clause) but takes 70 % of the floor's CPU |
+| G3 free oracle | Borderline: -0.23 (one sweep) fails, -0.32 (full descent) passes; VRPTW alone fails | Fails: all oracles tie |
+| G4 | Not computed | Ten times the CPU buys 0.43 pp, so nothing to compare |
+| G5 priced | **Fails**: -0.14 on CVRP, +0.21 on VRPTW | Not reached |
+| Outcome | Not admitted. The trained head confirmed it | Not admitted |
+
+So the gate, had it existed, would have stopped the move head on routing before its
+training run, and stops job shop at G2 without running any oracle. It also says
+plainly that the home problem does not clear the gate on the move side. The jump-side
+column for routing is filled when the closed-loop H0(c) result arrives.
 
 ### 11.4 Bin packing: what the gate needs
 
@@ -494,23 +528,37 @@ built for it.
   to 10) from their generators with fresh seeds, at 100, 200 and 500 items so that the
   bin count is large enough for a percentage gap to mean something. The published 500
   instances are report-only.
-- **Solution and cost.** An assignment of items to bins, each bin packed by a fixed
+- **Solution and key.** An assignment of items to bins, each bin packed by a fixed
   deterministic placement rule. The search key is the number of bins plus a tie-break
   in [0, 1) that rewards emptying the weakest bin (its filled area over the bin
   area), because the bin count alone is one large plateau. The reported gap is to the
-  continuous lower bound; differences between arms are what count.
-- **Moves**, each run to its own local optimum on the key, as on routing: move one
-  item to another bin; swap two items between bins; swap one against two; empty the
-  weakest bin into the others; repack one bin with another item order; exchange a
-  block of small items for one large item; ruin and recreate two or three bins.
-  Eight to twelve moves, none a complete search by itself (G2 checks this).
+  continuous lower bound.
+- **Primary metric.** Set by G0. The expected choice is the mean relative excess of
+  bins over the lower bound; if the A/A shows it too coarse, the search key (bins plus
+  the fractional part) is used for the comparisons and the bin count reported beside
+  it.
+- **Reference for G1.** The best of the standard one-pass heuristics at the same
+  instances: finite first fit and finite best strip (Berkey and Wang), and a
+  bottom-left fill on items sorted by area. The floor must be at least as good as the
+  best of them after its budget.
+- **Moves**, each run to its own local optimum on the key, as on routing: (1) move one
+  item to another bin; (2) swap two items between bins; (3) swap one item against
+  two; (4) empty the weakest bin into the others; (5) repack one bin with another
+  item order; (6) exchange a block of small items for one large item; (7) merge two
+  bins and split them again; (8) ruin and recreate two or three bins. G2 checks that
+  none is the whole search.
 - **Jump.** A kick (ruin and recreate on a random share of the bins) as the level-zero
   generator, producing k candidates so that the jump-side oracles can run.
+- **What this test does not cover.** No public pretrained model for offline
+  two-dimensional bin packing was found (published learned packers are mostly online
+  or three-dimensional, with code but no confirmed weights). The gate therefore tests
+  the shared decisions only. The "connector to a frozen public model" half of the
+  target stays tested on job shop (SLIM, L2D) and routing.
 - **Risk specific to this problem.** The objective is an integer and many instances
-  are solved to the lower bound by simple heuristics, so differences are a bin or
-  nothing. If the floor's gap is already near zero on most classes, the gate is read
-  on the classes and sizes where it is not, and that restriction is reported. If no
-  class leaves room, the problem fails G3 by lack of resolution and is not a target.
+  are solved to the lower bound by simple heuristics. G0 measures this first. The
+  gate is read on the classes and sizes where the floor leaves room, and that
+  restriction is reported; if no class leaves room, the problem fails for lack of
+  resolution and is not a target.
 - **Effort.** Adapter code, generator, floor arms and oracles reuse the job shop
   headroom tools; no network, no corpus.
 
