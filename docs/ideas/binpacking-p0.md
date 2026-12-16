@@ -27,6 +27,101 @@ packing test ends here.
 
 Everything is single-threaded, process CPU time, one instance per worker.
 
+## Result: P0 passes
+
+12 of the 30 cells are kept (8 of them firm), in classes 3, 5, 7, 8 and 10 and at all
+three sizes, with 509 instances that have at least one bin of room. The pre-registered
+rule to proceed past P0 (at least 4 kept cells, 2 classes, 2 sizes, 150 instances, one
+firm cell) is met. Bin packing goes on to the adapter and G0.
+
+| class | sizes kept | verdict |
+|---|---|---|
+| 1 (BW, [1,10] in 10x10) | none | under 25 of 50 with room at every size |
+| 2, 4, 6 (BW, small items in large bins) | none | 3 to 17 bins; the bound is met or the cell is below 20 bins, as expected |
+| 3 (BW, [1,35] in 40x40) | 100, 200, 500 | 200 and 500 firm |
+| 5 (BW, [1,100] in 100x100) | 100, 200, 500 | 200 and 500 firm |
+| 7, 8 (MV, long or tall items) | 200, 500 | 500 firm |
+| 9 (MV, mostly big items) | none | the bound is met on 70 to 86 % of instances |
+| 10 (MV, mostly small items) | 200, 500 | both firm; 100 dropped (median bound 15 bins) |
+
+The one cell whose room shrank by more than 10 points from 300 to 3,000 starts (class 3,
+100 items: 37 then 30) was extended to 30,000 starts as registered: 28 of 50 keep room,
+so it stays kept (not firm: 2 instances with a gap of 2).
+
+### Full table
+
+"Room" counts instances with the best constructive solution at least one bin above the
+bound. Gap 0/1/2+ is the number of instances by gap in bins. Excess is the mean of
+gap / bound. "LB by" counts which bound first attains the maximum, in the order L0, L1,
+L2, DFF. "Early stop" counts instances where a start reached the bound. "Last impr." is
+the median start number at which the final count was first reached. "Shelf lost" counts
+level layouts that bottom-left fill did not re-decode (in brackets: those that had fewer
+bins than the best solution at that moment).
+
+| class | n | inst | median LB | room @300 | room @3000 | gap 0/1/2+ @300 | gap 0/1/2+ @3000 | excess % @3000 | LB by L0/L1/L2/DFF | early stop | last impr. (median) | best by blf/fbs/fff | ms per start | shelf lost (better) | verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 | 50 | 33 | 16 | 12 | 34/15/1 | 38/12/0 | 0.78 | 7/1/0/42 | 38 | 2 | 48/2/0 | 0.41 | 848 (2) | dropped |
+| 1 | 200 | 50 | 64 | 15 | 10 | 35/15/0 | 40/10/0 | 0.33 | 6/0/0/44 | 40 | 2 | 50/0/0 | 0.82 | 2233 (0) | dropped |
+| 1 | 500 | 50 | 155 | 27 | 24 | 23/24/3 | 26/22/2 | 0.35 | 6/0/0/44 | 26 | 3 | 50/0/0 | 2.41 | 8919 (0) | dropped |
+| 2 | 100 | 50 | 4 | 1 | 0 | 49/1/0 | 50/0/0 | 0.00 | 50/0/0/0 | 50 | 1 | 50/0/0 | 0.71 | 407 (0) | dropped |
+| 2 | 200 | 50 | 7 | 1 | 1 | 49/1/0 | 49/1/0 | 0.29 | 50/0/0/0 | 49 | 1 | 50/0/0 | 2.53 | 1154 (0) | dropped |
+| 2 | 500 | 50 | 17 | 0 | 0 | 50/0/0 | 50/0/0 | 0.00 | 50/0/0/0 | 50 | 1 | 50/0/0 | 14.56 | 0 (0) | dropped |
+| 3 | 100 | 50 | 22 | 37 | 30 | 13/33/4 | 20/26/4 | 3.30 | 11/8/0/31 | 20 | 3 | 48/2/0 | 0.37 | 14672 (1) | shrinking kept |
+| 3 | 200 | 50 | 44 | 40 | 36 | 10/23/17 | 14/23/13 | 2.40 | 11/1/0/38 | 14 | 3 | 49/1/0 | 0.81 | 27143 (1) | firm |
+| 3 | 500 | 50 | 105 | 46 | 45 | 4/13/33 | 5/12/33 | 1.99 | 13/0/0/37 | 5 | 3 | 50/0/0 | 2.85 | 49979 (0) | firm |
+| 4 | 100 | 50 | 4 | 7 | 7 | 43/7/0 | 43/7/0 | 4.33 | 50/0/0/0 | 43 | 1 | 50/0/0 | 0.71 | 5709 (0) | dropped |
+| 4 | 200 | 50 | 7 | 7 | 7 | 43/7/0 | 43/7/0 | 2.14 | 50/0/0/0 | 43 | 1 | 50/0/0 | 2.46 | 7981 (0) | dropped |
+| 4 | 500 | 50 | 17 | 11 | 11 | 39/11/0 | 39/11/0 | 1.37 | 50/0/0/0 | 39 | 1 | 50/0/0 | 14.46 | 15049 (0) | dropped |
+| 5 | 100 | 50 | 28 | 33 | 32 | 17/22/11 | 18/23/9 | 3.01 | 4/11/0/35 | 18 | 3 | 49/1/0 | 0.42 | 6798 (3) | kept |
+| 5 | 200 | 50 | 53 | 46 | 45 | 4/14/32 | 5/15/30 | 3.30 | 4/7/0/39 | 5 | 3 | 48/2/0 | 0.96 | 18480 (2) | firm |
+| 5 | 500 | 50 | 134 | 47 | 47 | 3/3/44 | 3/4/43 | 2.36 | 0/1/0/49 | 3 | 3 | 49/1/0 | 3.52 | 35967 (0) | firm |
+| 6 | 100 | 50 | 3 | 21 | 19 | 29/21/0 | 31/19/0 | 12.67 | 50/0/0/0 | 31 | 1 | 50/0/0 | 0.80 | 14132 (0) | dropped |
+| 6 | 200 | 50 | 6 | 13 | 11 | 37/13/0 | 39/11/0 | 3.87 | 50/0/0/0 | 39 | 1 | 50/0/0 | 2.86 | 11911 (7) | dropped |
+| 6 | 500 | 50 | 15 | 24 | 24 | 26/24/0 | 26/24/0 | 3.28 | 50/0/0/0 | 26 | 1 | 50/0/0 | 16.32 | 31179 (18) | dropped |
+| 7 | 100 | 50 | 26 | 29 | 24 | 21/28/1 | 26/24/0 | 1.80 | 0/9/0/41 | 26 | 3 | 50/0/0 | 0.42 | 450 (0) | dropped |
+| 7 | 200 | 50 | 54 | 42 | 38 | 8/30/12 | 12/32/6 | 1.64 | 0/7/0/43 | 12 | 3 | 49/1/0 | 0.99 | 996 (0) | kept |
+| 7 | 500 | 50 | 131 | 50 | 50 | 0/10/40 | 0/18/32 | 1.34 | 0/1/0/49 | 0 | 3 | 50/0/0 | 3.65 | 3055 (0) | firm |
+| 8 | 100 | 50 | 27 | 27 | 22 | 23/27/0 | 28/22/0 | 1.66 | 0/9/0/41 | 28 | 3 | 50/0/0 | 0.41 | 1781 (0) | dropped |
+| 8 | 200 | 50 | 53 | 42 | 38 | 8/32/10 | 12/31/7 | 1.68 | 0/6/0/44 | 12 | 3 | 49/1/0 | 0.87 | 7768 (0) | kept |
+| 8 | 500 | 50 | 131 | 48 | 48 | 2/14/34 | 2/24/24 | 1.17 | 0/0/0/50 | 2 | 3 | 50/0/0 | 3.14 | 30272 (0) | firm |
+| 9 | 100 | 50 | 69 | 7 | 7 | 43/7/0 | 43/7/0 | 0.21 | 0/26/1/23 | 43 | 1 | 49/1/0 | 0.60 | 15 (0) | dropped |
+| 9 | 200 | 50 | 138 | 11 | 11 | 39/11/0 | 39/11/0 | 0.16 | 0/10/0/40 | 39 | 1 | 48/2/0 | 1.17 | 96 (0) | dropped |
+| 9 | 500 | 50 | 344 | 15 | 15 | 35/15/0 | 35/15/0 | 0.09 | 0/0/0/50 | 35 | 1 | 46/4/0 | 4.16 | 447 (0) | dropped |
+| 10 | 100 | 50 | 15 | 40 | 38 | 10/33/7 | 12/35/3 | 5.44 | 48/0/0/2 | 12 | 3 | 50/0/0 | 0.32 | 41145 (0) | dropped |
+| 10 | 200 | 50 | 29 | 50 | 50 | 0/27/23 | 0/32/18 | 4.67 | 47/0/0/3 | 0 | 3 | 50/0/0 | 0.79 | 70061 (1) | firm |
+| 10 | 500 | 50 | 72 | 50 | 50 | 0/0/50 | 0/0/50 | 3.58 | 49/0/0/1 | 0 | 3 | 50/0/0 | 3.30 | 74774 (8) | firm |
+
+### Reading
+
+- **The count is an upper bound on room.** A gap can come from a weak heuristic or from
+  a loose bound. Two things limit the second: the bound is the best of four (the dual
+  feasible function bound is strictly above L0, L1 and L2 on 71 to 90 % of instances of
+  classes 1, 3, 5, 7, 8 and 9), and in the firm cells 30 to 50 of 50 instances have a
+  gap of 2 or more. Class 10 is the weak spot: its bound is almost always the
+  continuous one, so part of its 3.6 to 5.4 % excess may be bound looseness.
+- **Random restarts add little.** The best solution is a bottom-left fill first fit
+  in 1,482 of 1,500 instances, and it mostly comes from the 15 sorted orders; random
+  orders improved the count on 0 to 61 of 150 instances per class. Room barely moves
+  from 300 to 3,000 starts except on class 3 at 100 items. The constructive reference
+  for G1 is therefore weak, and the floor must beat it clearly.
+- **Level layouts mostly do not survive re-decoding**, but rarely matter: in 28 of
+  1,500 instances some lost level layout had fewer bins than the best solution so far,
+  14 of them in class 6, which is dropped anyway. None of the kept cells loses more
+  than 2 such instances.
+- **Cost.** 0.3 to 4 ms per start in kept cells; 14 to 16 ms in classes 2, 4 and 6 at
+  500 items (many items per bin), which confirms they are costly and dropped.
+
+### Not settled here
+
+- The search key's tie-break (section 11.4) is chosen by the stronger floor, which
+  needs moves; it is left to the adapter stage.
+- No calibration on the published instances (report-only, not available offline): the
+  share of instances where the bound equals the best known value per class is not
+  known, so bound strength is judged from the gap distribution only.
+
+Raw records: `agents/workstreams/binpacking-gate/reports/2026-12-16_p0.jsonl` and
+`2026-12-16_p0_ext_c3n100.jsonl` (outside the repository).
+
 ## Tools
 
 - Generator: Berkey and Wang classes 1 to 6 and Martello and Vigo classes 7 to 10, with
