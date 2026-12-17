@@ -28,7 +28,8 @@ resampling control that keeps the best of as many trials of one random choice
     land-oracle       jump side: best of 4 kicks after a descent sweep
                       against land-first (one kick plus the sweep, charged) and land-lowkey
                       (the kick with the lowest key before the sweep, all kicks charged)
-    source-oracle     jump side: kick from each of up to 8 stored basin minima, after the sweep,
+    source-oracle     jump side: kick from each of up to 8 stored basin bests (best solution of each
+                      finished basin), after the sweep,
                       best kept                             control  land-oracle with 8 kicks (land8-oracle)
 
 Priced oracles (G5): `<oracle>@<ms>` charges every decision <ms> of CPU and picks
@@ -137,7 +138,7 @@ def run_one(task) -> dict :
         trace = [(round(cpu, 4), b) for (_, cpu, b) in r["curve"]]
         trace = [t for (k, t) in enumerate(trace) if k == 0 or t[1] < trace[k - 1][1]]
         return dict(base, bins={str(b) : at(trace, b) for b in budgets}, trace=trace, steps=r["starts_run"], jumps=0)
-    ad = BinPackingAdapter(inst, key_kind, kick=opts["kick"], eval_cap=opts["cap"])
+    ad = BinPackingAdapter(inst, key_kind, kick=opts["kick"], eval_cap=opts["cap"], bounded=opts.get("bounded", ()))
     priced = None
     if "@" in arm :
         (site_arm, ms) = arm.split("@") ; priced = float(ms) / 1000.
@@ -156,7 +157,8 @@ def run_one(task) -> dict :
     else :
         start = ad.initial_solution()
     basin = [start] ; best = start.copy() ; best_key = basin_min = ad.search_key(start)
-    minima = [start.copy()]
+    # Best solution of each finished basin (the candidates of the source oracle)
+    minima = [] ; basin_best = start
     since = 0 ; steps = 0 ; jumps = 0
     calls = np.zeros(N_MOVES, np.int64) ; cpu = np.zeros(N_MOVES) ; hits = np.zeros(N_MOVES, np.int64)
     trace = [(round(charged(), 4), best.n_bins)]
@@ -171,7 +173,7 @@ def run_one(task) -> dict :
         nonlocal uncharged, penalty
         if site_arm in ("land-oracle", "land8-oracle", "land-first", "land-lowkey", "source-oracle") or (priced and site in ("land", "source")) :
             if site_arm == "source-oracle" :
-                srcs = sorted(minima, key=ad.search_key)[:8]
+                srcs = sorted(minima, key=ad.search_key)[:8] or [best]
             else :
                 srcs = [best] * (8 if site_arm.startswith("land8") else (1 if site_arm == "land-first" else 4))
             outs = []
@@ -196,8 +198,9 @@ def run_one(task) -> dict :
 
     while charged() < T :
         if since >= STAGNATION or len(basin) >= BASIN_CAP :
+            minima.append(basin_best.copy())
             sol = do_jump() ; jumps += 1
-            basin = [sol] ; since = 0 ; basin_min = ad.search_key(sol) ; minima.append(sol.copy())
+            basin = [sol] ; since = 0 ; basin_min = ad.search_key(sol) ; basin_best = sol
             if len(minima) > 64 : minima = sorted(minima, key=ad.search_key)[:32]
             note_best(sol, basin_min)
         if oracle :
@@ -207,21 +210,23 @@ def run_one(task) -> dict :
                 if node == "jump" :
                     t = time.process_time()
                     land = sweep(ad, ad.kick(best, random.Random(rng.getrandbits(32))), rng.getrandbits(32))
-                    res.append((ad.search_key(land), rng.random(), -1, land, time.process_time() - t, None))
+                    res.append((ad.search_key(land), rng.random(), -1, land, time.process_time() - t, None, 0.))
                     continue
                 (sol, dt) = trial(ad, node, m, rng.getrandbits(32))
                 score = ad.search_key(sol) ; extra = 0.
                 if site == "descent" :
                     t = time.process_time() ; score = ad.search_key(sweep(ad, sol, rng.getrandbits(32))) ; extra = time.process_time() - t
-                res.append((score, rng.random(), m, sol, dt + extra, node))
+                # The lookahead sweep is free (uncharged) for the kept trial too
+                res.append((score, rng.random(), m, sol, dt, node, extra))
             res.sort(key=lambda r : r[:2])
             pick = res[0]
             if priced :
                 pick = res[rng.randrange(max(1, math.ceil(len(res) / 3)))] ; penalty += priced
-            uncharged += sum(r[4] for r in res) - pick[4]
-            (_, _, move, sol, dt, node) = pick
+            uncharged += sum(r[4] + r[6] for r in res) - pick[4]
+            (_, _, move, sol, dt, node, _) = pick
             if move == -1 :                       # leave: jump now
-                jumps += 1 ; basin = [sol] ; since = 0 ; basin_min = ad.search_key(sol) ; minima.append(sol.copy())
+                minima.append(basin_best.copy())
+                jumps += 1 ; basin = [sol] ; since = 0 ; basin_min = ad.search_key(sol) ; basin_best = sol
                 note_best(sol, basin_min) ; steps += 1
                 continue
         else :
@@ -233,7 +238,7 @@ def run_one(task) -> dict :
         ctrl.update(move, ad.search_key(node) - k)
         basin.append(sol)
         if k < basin_min - 1e-12 :
-            basin_min = k ; since = 0 ; hits[move] += 1
+            basin_min = k ; since = 0 ; hits[move] += 1 ; basin_best = sol
             note_best(sol, k)
         else : since += 1
     assert ad.is_feasible(best) , "infeasible best solution"
@@ -264,6 +269,7 @@ def cmd_run(a) :
         for l in open(a.out) :
             r = json.loads(l) ; done.add((r["cls"], r["n"], r["index"], r["arm"], r["seed"], r["key"], json.dumps(r.get("opts"), sort_keys=True)))
     opts = {"kick" : a.kick, "cap" : a.eval_cap, "seed_share" : a.seed_share}
+    if a.bounded : opts["bounded"] = [int(x) for x in a.bounded.split(",")]
     ok = json.dumps(opts, sort_keys=True)
     tasks = [(c, n, i, arm, s, tuple(a.budgets), a.key, mix, opts) for (c, n) in parse_cells(a.cells) for i in range(a.first, a.first + a.count)
              for s in a.seeds for arm in a.arms if (c, n, i, arm, s, a.key, ok) not in done]
@@ -395,6 +401,7 @@ def main() :
     r.add_argument("--key", default="sqfill", choices=("sqfill", "minfill"))
     r.add_argument("--mix", default="") ; r.add_argument("--out", required=True)
     r.add_argument("--kick", default="local", choices=("local", "share"))
+    r.add_argument("--bounded", default="", help="moves applied once per call instead of to a local optimum, e.g. 6,7")
     r.add_argument("--eval-cap", type=int, default=400, help="bin packings tried per move call at most")
     r.add_argument("--seed-share", type=float, default=0., help="share of the budget spent on the constructive start (0: five sorted orders)")
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 3))

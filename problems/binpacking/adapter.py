@@ -96,8 +96,10 @@ class Packer :
 
 class BinPackingAdapter :
     """Moves, key and jump for one instance (the loop is scripts/binpacking/gate.py)."""
-    def __init__(self, inst, key : str = "sqfill", kick : str = "local", eval_cap : int = EVAL_CAP) -> None :
+    def __init__(self, inst, key : str = "sqfill", kick : str = "local", eval_cap : int = EVAL_CAP, bounded = ()) -> None :
         self.inst = inst ; self.key_kind = key ; self.kick_kind = kick ; self.eval_cap = eval_cap
+        # Moves applied once per call (one improving change) instead of to a local optimum
+        self.bounded = set(bounded)
         self.area = inst.area.astype(np.int64).tolist()
         self.cap = inst.W * inst.H
         self.packer = Packer(inst)
@@ -275,7 +277,7 @@ class BinPackingAdapter :
         return False
 
     def empty(self, sol : Packing) -> None :
-        self._descend(sol, self._empty_scan)
+        (self._once if 3 in self.bounded else self._descend)(sol, self._empty_scan)
 
     # 5 block of small items against one large item
     def _block_scan(self, sol : Packing) -> bool :
@@ -330,8 +332,12 @@ class BinPackingAdapter :
                     if self.try_change(sol, ch, key=key) : return True
         return False
 
+    def _once(self, sol : Packing, scan) -> None :
+        self.evals = 0
+        scan(sol)
+
     def mergesplit(self, sol : Packing) -> None :
-        self._descend(sol, self._mergesplit_scan)
+        (self._once if 6 in self.bounded else self._descend)(sol, self._mergesplit_scan)
 
     # 7 ruin and recreate two or three bins
     def _ruin_scan(self, sol : Packing) -> bool :
@@ -362,7 +368,7 @@ class BinPackingAdapter :
         return False
 
     def ruin(self, sol : Packing) -> None :
-        self._descend(sol, self._ruin_scan)
+        (self._once if 7 in self.bounded else self._descend)(sol, self._ruin_scan)
 
     # Jump: kick
     def kick(self, sol : Packing, rng : random.Random, share : float = 0.2) -> Packing :
