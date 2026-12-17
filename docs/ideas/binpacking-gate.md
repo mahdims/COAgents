@@ -191,3 +191,36 @@ first need the closed-loop confirmation at 40 s on indices 82 to 101.
 
 Records: `agents/workstreams/binpacking-gate/reports/2026-12-17_g1.jsonl`, `_g3.jsonl`,
 `_g2.jsonl`. Reproduce with `gate.py aa|report|sites` on those files.
+
+## Amendment 2026-12-17: rerun on the bounded move set (written before any bounded run)
+
+The results above stay in the record. Section 11.4's bounding step was skipped, and two
+oracles were mis-specified: the descent oracle charged its lookahead sweep to the kept
+trial, and the source oracle chose among jump landings instead of basin bests. Both
+are fixed in the code. One rerun, no second bounding or tuning round.
+
+1. **Move set.** Merge-split and ruin are bounded to one improving change per call
+   (`--bounded 6,7`). Empty alone was +0.47 pp, outside the threshold, so it stays as it is.
+2. **Floor check (G1 move-set rule).** Tuning indices 50 to 61, 120 instances, seeds 0
+   and 1, read at 10 and 20 s, unbounded and bounded sweep in the same batch. Passes if
+   bounded minus unbounded is at most +0.15 pp (point estimate) at both budgets. The
+   floor stays sweep; bounded random is reported beside.
+3. **Instances.** Indices 62 to 81 are retired. Rerun set: 102 to 121, the same 10 cells,
+   200 instances. 82 to 101 stay for confirmation.
+4. **Threshold.** Re-measured: max(0.3 pp, 2 x A/A half-width) of the bounded floor on
+   the new set, seeds 0 and 1.
+5. **Frozen.** Budgets 10 and 20 s, metric, pass rules and all other settings as
+   pre-registered. One seed.
+6. **Runs, in order.** G1 (floor with two seeds, random, multistart; 200 instances; same
+   rule). G2 (only:k and random-no:k for all 8 moves on indices 102 to 109, 80 instances,
+   rules (a) and (b)). Leave pair; landing oracle, first and lowest-key; source oracle
+   against the best of 8 landings: 200 instances. Move and node pairs: 200 instances.
+   Descent pair with the free sweep on indices 102 to 105 (40 instances) first, extended
+   to all 200 only if its headroom is at least 0.15 pp at either budget, otherwise "not
+   extended (futility), not admitted". Joint: the futility rule of item 8.
+7. **Stop rules.** If the floor check or G1 fails, the test ends, the original outcome
+   stands, and it is recorded that bounding costs the floor. If G2 rule (a) fails again,
+   the move side is not admitted and the move, node, descent and joint pairs are not run;
+   the jump side still runs. A site passing G3 goes to G4 (floor curve to 40 s on the new
+   set), G5 and confirmation on 82 to 101 at 10, 20 and 40 s. Otherwise the rerun table
+   is final and replaces the gate table, with the original kept beside it.
