@@ -329,6 +329,32 @@ def cmd_report(a) :
     print("\nMove order: " + ", ".join(MOVE_NAMES))
 
 
+SITE_PAIRS = (("move", "move-oracle", "move-repeat"), ("node", "node-oracle", "node-repeat"), ("joint", "joint-oracle", "joint-repeat"),
+              ("leave", "leave-oracle", "leave-repeat"), ("descent", "descent-oracle", "descent-repeat"),
+              ("landing", "land-oracle", "land-first"), ("landing, lowest key", "land-lowkey", "land-first"),
+              ("source", "source-oracle", "land8-oracle"))
+
+
+def cmd_sites(a) :
+    """G3: one pooled comparison per site, control minus oracle (positive = the oracle is better), in pp."""
+    recs = [json.loads(l) for f in a.files for l in open(f)]
+    budgets = [str(b) for b in recs[0]["budgets"]]
+    print("| site | oracle | control | n | " + " | ".join(f"headroom @{b}: pp ± 95 %, oracle better/same/worse, sign p" for b in budgets) + f" | passes (lower end >= {a.threshold}) |")
+    print("|---|---|---|---|" + "---|" * len(budgets) + "---|")
+    for (site, orc, ctl) in SITE_PAIRS :
+        row = None ; ok = True
+        cells = []
+        for b in budgets :
+            (dbin, dpp) = paired(recs, ctl, orc, b)
+            if not len(dpp) : break
+            (m, h) = interval(dpp)
+            cells.append(f"{m:+.3f} ± {h:.3f}, {(dbin > 0).sum()}/{(dbin == 0).sum()}/{(dbin < 0).sum()}, {sign_test(dbin):.3f}")
+            ok = ok and (m - h >= a.threshold) and sign_test(dbin) < 0.05 and m > 0
+            n = len(dpp)
+        if len(cells) == len(budgets) :
+            print(f"| {site} | {orc} | {ctl} | {n} | " + " | ".join(cells) + f" | {'yes' if ok else 'no'} |")
+
+
 def cmd_curve(a) :
     """Anytime curve of one arm: mean excess over the bound (pp) at CPU times."""
     recs = [json.loads(l) for f in a.files for l in open(f) if json.loads(l)["arm"] == a.arm]
@@ -374,10 +400,11 @@ def main() :
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 3))
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+") ; s.add_argument("--base", default="random") ; s.add_argument("--cells", nargs="*")
     c = sub.add_parser("curve") ; c.add_argument("files", nargs="+") ; c.add_argument("--arm", default="random") ; c.add_argument("--times", nargs="+", type=float, required=True)
+    w = sub.add_parser("sites") ; w.add_argument("files", nargs="+") ; w.add_argument("--threshold", type=float, default=0.3)
     q = sub.add_parser("aa") ; q.add_argument("files", nargs="+") ; q.add_argument("--arm", default="random") ; q.add_argument("--seeds", nargs=2, type=int, default=[0, 1])
     t = sub.add_parser("tune-mix") ; t.add_argument("files", nargs="+")
     a = p.parse_args()
-    {"run" : cmd_run, "report" : cmd_report, "aa" : cmd_aa, "curve" : cmd_curve, "tune-mix" : cmd_tune_mix}[a.cmd](a)
+    {"run" : cmd_run, "report" : cmd_report, "aa" : cmd_aa, "sites" : cmd_sites, "curve" : cmd_curve, "tune-mix" : cmd_tune_mix}[a.cmd](a)
 
 
 if __name__ == "__main__" :
