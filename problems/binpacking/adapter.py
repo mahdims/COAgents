@@ -38,6 +38,7 @@ MOVE_NAMES = ("relocate", "swap", "swap21", "empty", "reorder", "block", "merges
 SOURCES = 3          # weakest bins used as move sources
 EVAL_CAP = 400       # bin packings tried per move call at most
 DEEP_ORDERS = 8      # random orders tried by the deep packer
+KICK_TRIES = 4       # reinsertion orders tried by the local kick
 
 
 class Packing :
@@ -95,8 +96,8 @@ class Packer :
 
 class BinPackingAdapter :
     """Moves, key and jump for one instance (the loop is scripts/binpacking/gate.py)."""
-    def __init__(self, inst, key : str = "sqfill") -> None :
-        self.inst = inst ; self.key_kind = key
+    def __init__(self, inst, key : str = "sqfill", kick : str = "local", eval_cap : int = EVAL_CAP) -> None :
+        self.inst = inst ; self.key_kind = key ; self.kick_kind = kick ; self.eval_cap = eval_cap
         self.area = inst.area.astype(np.int64).tolist()
         self.cap = inst.W * inst.H
         self.packer = Packer(inst)
@@ -181,7 +182,7 @@ class BinPackingAdapter :
     def _descend(self, sol : Packing, scan) -> None :
         """Repeats scan (which returns True on an improvement) until none or the cap."""
         self.evals = 0
-        while self.evals < EVAL_CAP and scan(sol) : pass
+        while self.evals < self.eval_cap and scan(sol) : pass
 
     def _targets(self, sol : Packing, src : int, need : int) -> typing.List[ int ] :
         """Bins other than src with at least `need` free area, fullest first, ties at random."""
@@ -198,7 +199,7 @@ class BinPackingAdapter :
             for j in items :
                 for b in self._targets(sol, s, self.area[j]) :
                     self.evals += 1
-                    if self.evals > EVAL_CAP : return False
+                    if self.evals > self.eval_cap : return False
                     if self.try_change(sol, {s : [i for i in sol.bins[s] if i != j], b : sol.bins[b] + [j]}, key=key, deep=deep) : return True
         return False
 
@@ -220,7 +221,7 @@ class BinPackingAdapter :
                     self.rng.shuffle(others)
                     for j in others[:4] :
                         self.evals += 1
-                        if self.evals > EVAL_CAP : return False
+                        if self.evals > self.eval_cap : return False
                         ch = {s : [x for x in sol.bins[s] if x != i] + [j], b : [x for x in sol.bins[b] if x != j] + [i]}
                         if self.try_change(sol, ch, key=key) : return True
         return False
@@ -244,7 +245,7 @@ class BinPackingAdapter :
                     if not cands : continue
                     j = cands[self.rng.randrange(len(cands))]
                     self.evals += 1
-                    if self.evals > EVAL_CAP : return False
+                    if self.evals > self.eval_cap : return False
                     ch = {s : [x for x in items if x not in (a, c)] + [j], b : [x for x in sol.bins[b] if x != j] + [a, c]}
                     if self.try_change(sol, ch, key=key) : return True
         return False
@@ -266,11 +267,11 @@ class BinPackingAdapter :
                     o = self.packer.order(cur, [j])
                     if o is not None :
                         changes[b] = o ; placed = True ; break
-                if not placed or self.evals > EVAL_CAP : break
+                if not placed or self.evals > self.eval_cap : break
             else :
                 changes[s] = []
                 if self.try_change(sol, changes) : return True
-            if self.evals > EVAL_CAP : return False
+            if self.evals > self.eval_cap : return False
         return False
 
     def empty(self, sol : Packing) -> None :
@@ -292,7 +293,7 @@ class BinPackingAdapter :
                         if tot > self.area[big] : break
                     if len(block) < 2 or tot <= self.area[big] : continue
                     self.evals += 1
-                    if self.evals > EVAL_CAP : return False
+                    if self.evals > self.eval_cap : return False
                     ch = {s : [x for x in sol.bins[s] if x not in block] + [big], b : [x for x in sol.bins[b] if x != big] + block}
                     if self.try_change(sol, ch, key=key) : return True
         return False
@@ -322,7 +323,7 @@ class BinPackingAdapter :
             for b in partners[:6] :
                 items = sol.bins[s] + sol.bins[b]
                 for ok in ("h", "a", "random", "random") :
-                    if self.evals > EVAL_CAP : return False
+                    if self.evals > self.eval_cap : return False
                     split = self._subset_ff(items, ok)
                     if len(split) > 2 : continue
                     ch = {s : split[0], b : split[1] if len(split) == 2 else []}
@@ -336,7 +337,7 @@ class BinPackingAdapter :
     def _ruin_scan(self, sol : Packing) -> bool :
         key = self.search_key(sol)
         for _ in range(4) :
-            if self.evals > EVAL_CAP : return False
+            if self.evals > self.eval_cap : return False
             s = self.weak_bins(sol, 1)[0]
             others = [b for b in range(sol.n_bins) if b != s]
             ruined = [s] + self.rng.sample(others, min(len(others), self.rng.choice((1, 2))))
@@ -365,12 +366,30 @@ class BinPackingAdapter :
 
     # Jump: kick
     def kick(self, sol : Packing, rng : random.Random, share : float = 0.2) -> Packing :
-        """Ruin a random share of the bins and recreate: items in random order go to
-        the first bin (in random order) that takes them, the rest to new bins."""
+        """The level-zero jump. "local" (default): ruin the weakest bin and one or two
+        random bins, reinsert their items into random bins that take them, best of
+        KICK_TRIES reinsertion orders by (bins, key); a landing with more bins than
+        sol is kept only if every try has more. "share": ruin a random share of the
+        bins (the first version)."""
         self.rng = rng
+        if self.kick_kind == "share" :
+            k = max(2, int(round(share * sol.n_bins)))
+            return self._ruin_random(sol, rng, set(rng.sample(range(sol.n_bins), min(k, sol.n_bins))))
+        weak = self.weak_bins(sol, 1)[0]
+        others = [b for b in range(sol.n_bins) if b != weak]
+        ruined = {weak} | set(rng.sample(others, min(len(others), rng.choice((1, 2)))))
+        best = None
+        for _ in range(KICK_TRIES) :
+            land = self._ruin_random(sol, rng, ruined)
+            score = (land.n_bins, self.search_key(land))
+            if best is None or score < best[0] : best = (score, land)
+            if land.n_bins <= sol.n_bins : break
+        return best[1]
+
+    def _ruin_random(self, sol : Packing, rng : random.Random, ruined) -> Packing :
+        """Items of the ruined bins, in random order, go to the first bin (in random
+        order) that takes them, the rest to new bins."""
         out = sol.copy()
-        k = max(2, int(round(share * out.n_bins)))
-        ruined = set(rng.sample(range(out.n_bins), min(k, out.n_bins)))
         pool = [j for b in ruined for j in out.bins[b]] ; rng.shuffle(pool)
         bins = [list(b) for (i, b) in enumerate(out.bins) if i not in ruined]
         fill = [sum(self.area[j] for j in b) for b in bins]

@@ -126,18 +126,18 @@ def site_options(site : str, ad, basin, rng : random.Random, repeat : bool) :
 
 
 def run_one(task) -> dict :
-    (cls, n, index, arm, seed, budgets, key_kind, mix) = task
+    (cls, n, index, arm, seed, budgets, key_kind, mix, opts) = task
     inst = generate("dev", cls, n, index)
     lb = lower_bound(inst)[0]
     rng = random.Random(seed * 1_000_003 + seed_of("dev", cls, n, index))
     T = max(budgets)
-    base = {"cls" : cls, "n" : n, "index" : index, "arm" : arm, "seed" : seed, "lb" : lb, "key" : key_kind, "budgets" : list(budgets)}
+    base = {"cls" : cls, "n" : n, "index" : index, "arm" : arm, "seed" : seed, "lb" : lb, "key" : key_kind, "budgets" : list(budgets), "opts" : opts}
     if arm == "multistart" :
         r = multistart(inst, 10 ** 9, seed=rng.getrandbits(32), lower=lb, check=False, seconds=T)
         trace = [(round(cpu, 4), b) for (_, cpu, b) in r["curve"]]
         trace = [t for (k, t) in enumerate(trace) if k == 0 or t[1] < trace[k - 1][1]]
         return dict(base, bins={str(b) : at(trace, b) for b in budgets}, trace=trace, steps=r["starts_run"], jumps=0)
-    ad = BinPackingAdapter(inst, key_kind)
+    ad = BinPackingAdapter(inst, key_kind, kick=opts["kick"], eval_cap=opts["cap"])
     priced = None
     if "@" in arm :
         (site_arm, ms) = arm.split("@") ; priced = float(ms) / 1000.
@@ -149,7 +149,12 @@ def run_one(task) -> dict :
 
     t0 = time.process_time() ; uncharged = 0. ; penalty = 0.
     charged = lambda : time.process_time() - t0 - uncharged + penalty
-    start = ad.initial_solution()
+    if opts["seed_share"] > 0 :
+        # Start from a charged constructive multi-start over the first share of the budget
+        ms = multistart(inst, 10 ** 9, seed=rng.getrandbits(32), lower=lb, check=False, seconds=opts["seed_share"] * T)
+        start = ad.from_assignment(ms["best"].bin_of, ms["best"].rank)
+    else :
+        start = ad.initial_solution()
     basin = [start] ; best = start.copy() ; best_key = basin_min = ad.search_key(start)
     minima = [start.copy()]
     since = 0 ; steps = 0 ; jumps = 0
@@ -257,9 +262,11 @@ def cmd_run(a) :
     done = set()
     if os.path.exists(a.out) :
         for l in open(a.out) :
-            r = json.loads(l) ; done.add((r["cls"], r["n"], r["index"], r["arm"], r["seed"], r["key"]))
-    tasks = [(c, n, i, arm, s, tuple(a.budgets), a.key, mix) for (c, n) in parse_cells(a.cells) for i in range(a.first, a.first + a.count)
-             for s in a.seeds for arm in a.arms if (c, n, i, arm, s, a.key) not in done]
+            r = json.loads(l) ; done.add((r["cls"], r["n"], r["index"], r["arm"], r["seed"], r["key"], json.dumps(r.get("opts"), sort_keys=True)))
+    opts = {"kick" : a.kick, "cap" : a.eval_cap, "seed_share" : a.seed_share}
+    ok = json.dumps(opts, sort_keys=True)
+    tasks = [(c, n, i, arm, s, tuple(a.budgets), a.key, mix, opts) for (c, n) in parse_cells(a.cells) for i in range(a.first, a.first + a.count)
+             for s in a.seeds for arm in a.arms if (c, n, i, arm, s, a.key, ok) not in done]
     print(f"{len(tasks)} runs of {max(a.budgets)} s on {a.workers} workers", flush=True)
     with open(a.out, "a") as f, ProcessPoolExecutor(a.workers) as ex :
         for (k, r) in enumerate(ex.map(run_one, tasks, chunksize=1)) :
@@ -361,6 +368,9 @@ def main() :
     r.add_argument("--budgets", nargs="+", type=float, required=True)
     r.add_argument("--key", default="sqfill", choices=("sqfill", "minfill"))
     r.add_argument("--mix", default="") ; r.add_argument("--out", required=True)
+    r.add_argument("--kick", default="local", choices=("local", "share"))
+    r.add_argument("--eval-cap", type=int, default=400, help="bin packings tried per move call at most")
+    r.add_argument("--seed-share", type=float, default=0.1, help="share of the budget spent on the constructive start (0: five sorted orders)")
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 3))
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+") ; s.add_argument("--base", default="random") ; s.add_argument("--cells", nargs="*")
     c = sub.add_parser("curve") ; c.add_argument("files", nargs="+") ; c.add_argument("--arm", default="random") ; c.add_argument("--times", nargs="+", type=float, required=True)
