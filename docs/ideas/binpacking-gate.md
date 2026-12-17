@@ -85,3 +85,32 @@ Records: `agents/workstreams/binpacking-gate/reports/2026-12-16_g0_*.jsonl`.
     from the top third by oracle rank; the threshold must survive at 162 ms.
 11. **Confirmation:** a site passing G3 to G5 is rerun closed loop on indices 82 to 101
     at 10, 20 and 40 s.
+
+## Results
+
+### A/A and threshold (gate set, 200 instances)
+
+The floor under two seeds differs on 21 to 31 of 200 instances. 95 % half-width of the
+difference: 0.088 pp at 10 s, 0.083 pp at 20 s (0.07 to 0.09 at the other budgets). The
+threshold is therefore **0.3 pp**.
+
+### G1: the floor is sound
+
+Excess over the bound (%), 200 gate instances, start 2.98:
+
+| arm | 1 s | 2 s | 5 s | 10 s | 20 s | 40 s |
+|---|---|---|---|---|---|---|
+| multistart (constructive, equal CPU) | 2.59 | 2.50 | 2.44 | 2.36 | 2.26 | 2.19 |
+| random | 2.09 | 1.98 | 1.80 | 1.64 | 1.46 | 1.35 |
+| sweep (floor, seed 0 and 1) | 2.10 | 1.98 | 1.81 | 1.64 | 1.49 | 1.36 |
+
+Floor minus multistart: -0.72 +- 0.13 pp at 10 s (fewer bins on 106 instances, more on
+2), -0.77 +- 0.13 pp at 20 s (110 against 3), sign test p < 0.001; at 200 items -0.84 and
+-0.81, at 500 items -0.60 and -0.74. G1 passes. Sweep and random are level on the gate
+set (sweep was 0.06 pp ahead on tuning).
+
+The published-metaheuristic reference of G1 was not run: the published instances were
+not downloaded.
+
+The floor's curve gains 0.15 pp from 10 to 20 s and 0.28 pp from 10 to 40 s, so a
+headroom of 0.3 pp at 10 s is worth more than 4 times the CPU (G4).
