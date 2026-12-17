@@ -370,7 +370,7 @@ def main() :
     r.add_argument("--mix", default="") ; r.add_argument("--out", required=True)
     r.add_argument("--kick", default="local", choices=("local", "share"))
     r.add_argument("--eval-cap", type=int, default=400, help="bin packings tried per move call at most")
-    r.add_argument("--seed-share", type=float, default=0.1, help="share of the budget spent on the constructive start (0: five sorted orders)")
+    r.add_argument("--seed-share", type=float, default=0., help="share of the budget spent on the constructive start (0: five sorted orders)")
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 3))
     s = sub.add_parser("report") ; s.add_argument("files", nargs="+") ; s.add_argument("--base", default="random") ; s.add_argument("--cells", nargs="*")
     c = sub.add_parser("curve") ; c.add_argument("files", nargs="+") ; c.add_argument("--arm", default="random") ; c.add_argument("--times", nargs="+", type=float, required=True)
