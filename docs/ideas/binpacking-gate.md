@@ -114,3 +114,80 @@ not downloaded.
 
 The floor's curve gains 0.15 pp from 10 to 20 s and 0.28 pp from 10 to 40 s, so a
 headroom of 0.3 pp at 10 s is worth more than 4 times the CPU (G4).
+
+### G3: no site passes
+
+All 200 gate instances, one seed, budgets 10 and 20 s. Headroom is control minus oracle
+in pp of excess over the bound (positive: the oracle is better); "better/same/worse"
+counts instances by bins; a site passes when the lower end of the interval is at least
+0.3 pp at both budgets and the sign test agrees.
+
+| site | oracle | control | headroom @10 s | headroom @20 s | passes |
+|---|---|---|---|---|---|
+| move | all 8 moves from one node | best of 8 retries of one random move | -0.04 +- 0.08 (10/175/15) | -0.05 +- 0.08 (8/183/9) | no |
+| node | one move on up to 8 nodes | 8 retries of one random node | +0.08 +- 0.09 (17/175/8) | +0.07 +- 0.06 (13/183/4) | no |
+| descent | all moves, scored after a descent sweep | 8 retries, same scoring | +0.04 +- 0.06 (13/180/7) | +0.05 +- 0.09 (15/170/15) | no |
+| leave | a step or a jump now, whichever is lower | best of 2 retries of the step | +0.24 +- 0.09 (35/164/1) | +0.12 +- 0.08 (27/166/7) | no |
+| landing | best of 4 landings after a sweep | one landing plus the sweep | +0.13 +- 0.09 (24/169/7) | +0.14 +- 0.10 (26/167/7) | no |
+| landing, lowest key | the landing with the lowest key, swept | one landing plus the sweep | -0.04 +- 0.09 | +0.01 +- 0.08 | no |
+| source | landings from up to 8 stored minima | best of 8 landings from the best | -0.05 +- 0.08 | +0.04 +- 0.07 | no |
+| joint | not run: move and node stayed below 0.15 pp (futility rule) | | | | no |
+
+- **Move side: nothing to choose.** Picking the best of the eight moves is no better
+  than retrying one random move as often (-0.04 pp), and choosing the node or looking
+  one sweep ahead adds less than 0.1 pp. These are free oracles, so a learned head can
+  only do worse.
+- **Jump side: real but small.** Choosing when to leave (+0.24 pp at 10 s, sign test
+  p < 0.001) and choosing among four landings (+0.13 and +0.14 pp, p < 0.005) beat their
+  controls consistently but stay below the threshold; the lower ends are 0.16 and 0.04
+  pp. The leave oracle's jump option includes a free descent sweep of the landing, so
+  part of its gain is the landing choice again. Picking the landing by its key before
+  descent gains nothing, the same pattern as on routing (H0(c)).
+- **G4 and G5** were not reached: no site passed G3.
+
+### G2: one move carries the search
+
+Indices 62 to 65, 40 instances, one seed. Difference to the floor (sweep) in pp; the
+floor's margin over the multistart on these instances is 0.59 pp at 10 s and 0.68 pp
+at 20 s.
+
+| move | only this move, @10 / @20 s | all but this move, @10 / @20 s |
+|---|---|---|
+| relocate | +0.39 / +0.44 | -0.02 / -0.09 |
+| swap | +0.40 / +0.32 | -0.00 / +0.02 |
+| swap 2-1 | +0.58 / +0.66 | +0.10 / -0.02 |
+| empty | +0.47 / +0.48 | +0.05 / -0.05 |
+| reorder | +0.54 / +0.42 | -0.10 / -0.04 |
+| block | +0.65 / +0.64 | +0.03 / -0.07 |
+| merge-split | **-0.09 / -0.13** | +0.08 / -0.06 |
+| ruin | **+0.17 / +0.05** | -0.02 / -0.05 |
+
+- **Fails rule (a).** Merge-split alone is level with the floor (slightly ahead, not
+  significantly), and ruin alone is within the threshold at both budgets. Each of these
+  two moves repacks whole bins and is close to a complete search, as section 11.4
+  expected; the item moves add nothing measurable on top of them.
+- **Passes rule (b).** Removing any one move costs at most 0.10 pp, far below the
+  floor's margin over the multistart.
+- No move takes more than half of the floor's CPU (swap has the largest share, 35 %).
+
+### Gate table
+
+| | Bin packing, move side | Bin packing, jump side |
+|---|---|---|
+| P0 | Passes: 12 of 30 cells with room | same |
+| G0 | Threshold 0.3 pp (A/A half-width 0.08 to 0.09 pp) | same |
+| G1 | Passes: the floor beats the multistart by 0.72 to 0.77 pp | same floor |
+| G2 | Fails: merge-split alone matches the floor, ruin alone is within the threshold | not applicable |
+| G3 | Fails: move -0.04, node +0.08, descent +0.04 pp; joint not run (futility) | Fails: leave +0.24 / +0.12, landing +0.13 / +0.14, source -0.05 / +0.04 pp; lower ends below 0.3 |
+| G4, G5 | Not reached | Not reached |
+| Outcome | **Not admitted** | **Not admitted** |
+
+Bin packing is not a transfer target for the move network or the jump decisions.
+By section 11.2 item 5 the search for a far-transfer problem for the move network stops
+here. The jump-side decisions show the same pattern as the routing landing check:
+consistent, significant and below the threshold. If a lower bar is ever chosen for
+the jump side, the leave and landing sites here are the candidates, and they would
+first need the closed-loop confirmation at 40 s on indices 82 to 101.
+
+Records: `agents/workstreams/binpacking-gate/reports/2026-12-17_g1.jsonl`, `_g3.jsonl`,
+`_g2.jsonl`. Reproduce with `gate.py aa|report|sites` on those files.
