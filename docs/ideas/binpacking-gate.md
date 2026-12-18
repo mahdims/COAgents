@@ -224,3 +224,36 @@ are fixed in the code. One rerun, no second bounding or tuning round.
    the jump side still runs. A site passing G3 goes to G4 (floor curve to 40 s on the new
    set), G5 and confirmation on 82 to 101 at 10, 20 and 40 s. Otherwise the rerun table
    is final and replaces the gate table, with the original kept beside it.
+
+## Rerun results (bounded move set)
+
+**Floor check passes.** Tuning indices 50 to 61, two seeds: bounded sweep minus unbounded
+sweep +0.11 +- 0.08 pp at 10 s and +0.07 +- 0.08 pp at 20 s, inside the +0.15 pp
+allowance (bounded random +0.15 and +0.08).
+
+**A/A.** Bounded floor on indices 102 to 121, two seeds: half-width 0.055 pp at 10 s and
+0.048 pp at 20 s; the threshold stays **0.3 pp**.
+
+**G1 passes.** Floor minus multistart: -0.53 +- 0.13 pp at 10 s (fewer bins on 73
+instances, more on 5) and -0.60 +- 0.13 pp at 20 s (82 against 3), p < 0.001; 200 items
+-0.69 and -0.72, 500 items -0.38 and -0.47.
+
+**G2 fails rule (a) again.** Indices 102 to 109, 80 instances; difference to the floor
+in pp, @10 / @20 s; the floor's margin over the multistart here is 0.66 / 0.72 pp.
+
+| move | only this move | all but this move |
+|---|---|---|
+| relocate | +0.56 / +0.59 | -0.00 / +0.05 |
+| swap | +0.44 / +0.46 | +0.20 / +0.05 |
+| swap 2-1 | +0.63 / +0.56 | +0.01 / +0.06 |
+| empty | +0.52 / +0.51 | -0.01 / +0.04 |
+| reorder | +0.59 / +0.70 | +0.04 / +0.04 |
+| block | +0.64 / +0.68 | +0.06 / +0.07 |
+| merge-split (bounded) | **+0.24 / +0.16** | +0.06 / +0.13 |
+| ruin (bounded) | **+0.18 / +0.09** | +0.12 / +0.13 |
+
+Bounded to one change per call, merge-split alone and ruin alone are still within the
+0.3 pp threshold of the floor at both budgets (though now behind it, by 0.24 and 0.18 pp
+at 10 s). Rule (b) passes: no removal costs more than 0.20 pp. By the stop rule the move
+side is **not admitted**, and the move, node, descent and joint pairs are not run. The
+jump-side pairs run on the bounded set.
