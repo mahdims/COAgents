@@ -28,5 +28,7 @@ if [ ! -f "$OUT/eq.ok" ]; then
   python scripts/fir/r10/eq10.py "$PIN" "$OUT/eq" --set "$SETDIR" --cap 300 --workers 40 | tee "$OUT/eq.txt"
   touch "$OUT/eq.ok"
 fi
-python scripts/fir/r10/run10.py "$PIN" "$SETDIR" "$OUT/runs" scripts/fir/r10/arms10.json --seeds 21 22 --workers 62 --tier T2 > "$OUT/run.log" 2>&1
-python scripts/fir/r10/analyze10.py "$OUT/runs" | tee "$OUT/analysis.txt"
+rc=0
+python scripts/fir/r10/run10.py "$PIN" "$SETDIR" "$OUT/runs" scripts/fir/r10/arms10.json --seeds 21 22 --workers 62 --tier T2 >> "$OUT/run.log" 2>&1 || rc=$?
+python scripts/fir/r10/analyze10.py "$OUT/runs" | tee "$OUT/analysis.txt"   # runs even after failed runs; it counts them
+exit $rc

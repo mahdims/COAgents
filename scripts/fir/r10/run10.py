@@ -67,9 +67,10 @@ def main():
             r = subprocess.run((["taskset", "-c", str(c)] if c is not None else []) + cmd, capture_output=True, text=True, env=env)
         finally:
             if c is not None: free.put(c)
-        if r.returncode != 0:
+        if r.returncode != 0 or not os.path.exists(out):
             open(out + ".err", "w").write(r.stderr[-4000:])
             return f"FAIL {out}"
+        if os.path.exists(out + ".err"): os.remove(out + ".err")
         return r.stdout.strip()
     nfail = 0
     with ThreadPoolExecutor(a.workers) as ex:

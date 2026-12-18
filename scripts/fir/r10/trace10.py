@@ -634,5 +634,5 @@ rec = {"inst": INST, "type": PT, "seed": SEED, "budget": BUDGET, "arm": ARM, "it
        "maxrss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2**20 if sys.platform == "darwin" else 2**10),
        "B": bstate if BB is not None else None,
        "decisions": decisions if CAP else None, "forks": forks, "min4": m4, "imp": imp, "basins": basins, "calls": calls}
-json.dump(rec, open(OUT, "w"))
+json.dump(rec, open(OUT + ".tmp", "w")); os.replace(OUT + ".tmp", OUT)   # atomic: a killed run leaves no output
 print(os.path.basename(OUT), alg.iter, len(basins), round(rec["cost"], 2), rec["feasible"])
