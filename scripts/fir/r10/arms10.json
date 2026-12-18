@@ -1,0 +1,10 @@
+{"main": {},
+ "never": {"never": true},
+ "netfree": {"netfree": true},
+ "rp1.5": {"rp": {"ms": 1.5}},
+ "rp3": {"rp": {"ms": 3.0}},
+ "rp1.5-top3": {"rp": {"ms": 1.5, "top3": true}},
+ "ctl1.5": {"sites": ["start", "warm"], "site_charge_ms": 1.5},
+ "start": {"sites": ["start", "warm"]},
+ "main+B": {"B": {"pct": 2.0, "cap": 2}},
+ "never+B": {"never": true, "B": {"pct": 2.0, "cap": 2}}}
