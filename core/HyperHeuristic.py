@@ -104,6 +104,9 @@ class HyperHeuristic(Algorithm):
         # improved on its parent. After a failed move, take a random untried move on the
         # lowest-cost live solution instead (autoresearch card 0009). 0 gives the old behaviour.
         self.moveFreshOnly = 1
+        # Diagnostic bar: False never calls the move network inside a basin; every move is the
+        # random untried move on the lowest-cost live solution. Not a candidate (rule 7).
+        self.moveNetwork = True
         self.model     = model
         self.E2E_model = modelE2E
         self.problem_type = problem_type
@@ -555,7 +558,7 @@ class HyperHeuristic(Algorithm):
                 # Construct the solution
                 if self.stall is not None :
                     (local_area, predictedNode, predictedMove) = self.stallChoice()
-                elif self.moveFreshOnly and not fresh :
+                elif (self.moveFreshOnly and not fresh) or not self.moveNetwork :
                     (local_area, predictedNode, predictedMove) = self.lowestNodeRandomMove()
                 else :
                     (local_area, predictedNode, predictedMove) = self.predictMove(type="PSG2")
