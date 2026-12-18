@@ -1,8 +1,8 @@
 #!/bin/bash
 # never/bar confirmation on gdev2: harness --diagnostic run, tier T2 (30/60 s, 2 seeds; T3fir
 # takes holdout sets only), wall mode, 62 pinned workers. Submitted by scripts/fir/ar_gdev2.sh
-# (needs D, SET, HARNESS_PIN, NEVER_PIN). Paired output is against base only; never vs bar
-# comes from $D/runs/<run id>/runs.jsonl afterwards.
+# (needs D, SET, HARNESS_PIN, NEVER_PIN). Each arm is paired against base, and bar - never is
+# printed pooled; the per-problem never vs bar split comes from $D/runs/<run id>/runs.jsonl.
 #SBATCH --account=def-reiwalt1
 #SBATCH --job-name=ar-gdev2-diag
 #SBATCH --cpus-per-task=64
