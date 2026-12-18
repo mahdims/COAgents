@@ -48,5 +48,5 @@ class Student:
 
     def __call__(self, sample) -> np.ndarray:
         a, b = self.logits(featurize(sample))
-        a = np.exp(np.maximum(a - a.max(), -60.0)); b = np.exp(np.maximum(b - b.max(), -60.0))
+        a = np.exp(np.maximum(a - a.max(), -40.0)); b = np.exp(np.maximum(b - b.max(), -40.0))   # product stays above float32 underflow
         return np.concatenate([a, b.reshape(-1)]).astype(np.float32)

@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
 
+PICKS = ["student", "teacher", "rsame", "lnr", "uniform"]
+
 
 def one(stratum, k, out, student, budget, cap):
     import common
@@ -28,15 +30,15 @@ def one(stratum, k, out, student, budget, cap):
     path = common.make_instance(stratum, k, tmp); problem, n = common.STRATA[stratum]
     HH, ins, model, model_e2e = common.build(path, problem, 1)
     st = {"unch": 0.0}; R = {"student_ms": [], "net_ms": [], "sites": 0, "skipped": 0,
-                             "improve": {"student": 0, "teacher": 0, "lnr": 0, "uniform": 0}, "same_as_teacher": 0}
+                             "improve": {k: 0 for k in PICKS}, "beatmin": {k: 0 for k in PICKS}, "lownode": {"student": 0, "teacher": 0}, "same_as_teacher": 0}
     urng = random.Random(1000003 * common.instance_seed(stratum, k) + 11)
     def gens(alg): return (random.getstate(), np.random.get_state(), alg.rand.getstate())
     def set_gens(alg, g): random.setstate(g[0]); np.random.set_state(g[1]); alg.rand.setstate(g[2])
-    def child_improves(alg, node, move, g):
+    def child_key(alg, node, move, g):
         set_gens(alg, g); b = len(alg.history) - 1
         s = alg.history.get_solution(b, node, alg.adapter.new_solution(alg.rand))
         alg.adapter.apply_move(move, s)
-        return alg.searchKey(s) < float(alg.history.get_cost(b)[node])
+        return alg.searchKey(s)
     _pm = HH.predictMove
     def pm(self, type="PSG2"):
         site = self.studentSite
@@ -54,12 +56,18 @@ def one(stratum, k, out, student, budget, cap):
             lg[e[:, 0], e[:, 2]] = False; lg[e[cst[e[:, 0]] <= cst[e[:, 1]], 1], :] = False
             pairs = np.argwhere(lg)
             if rt[0] != -1 and rl[0] != -1 and len(pairs):
-                up = pairs[urng.randrange(len(pairs))]
-                picks = {"student": (int(r[1]) - la, int(r[2])), "teacher": (int(rt[1]) - la, int(rt[2])),
-                         "lnr": (int(rl[1]) - la, int(rl[2])), "uniform": (int(up[0]), int(up[1]))}
+                up = pairs[urng.randrange(len(pairs))]; tn = int(rt[1]) - la
+                rs = np.flatnonzero(lg[tn])
+                picks = {"student": (int(r[1]) - la, int(r[2])), "teacher": (tn, int(rt[2])),
+                         "rsame": (tn, int(rs[urng.randrange(len(rs))])), "lnr": (int(rl[1]) - la, int(rl[2])),
+                         "uniform": (int(up[0]), int(up[1]))}
+                live = np.flatnonzero(lg.any(axis=1)); low = int(live[np.argmin(cst[live])])
                 R["sites"] += 1; R["same_as_teacher"] += int(picks["student"] == picks["teacher"])
+                R["lownode"]["student"] += int(picks["student"][0] == low); R["lownode"]["teacher"] += int(tn == low)
+                bmin = float(cst.min())
                 for nm, (nd, mv) in picks.items():
-                    R["improve"][nm] += int(child_improves(self, nd, mv, g))
+                    kc = child_key(self, nd, mv, g)
+                    R["improve"][nm] += int(kc < float(cst[nd])); R["beatmin"][nm] += int(kc < bmin)
             else:
                 R["skipped"] += 1
             set_gens(self, g)
@@ -81,26 +89,32 @@ def one(stratum, k, out, student, budget, cap):
 def report(outdir):
     rs = [json.load(open(os.path.join(outdir, f))) for f in sorted(os.listdir(outdir)) if f.endswith(".json")]
     names = ["cvrp50", "cvrp100", "vrptw50", "vrptw100"]
-    tot = {"student": 0, "teacher": 0, "lnr": 0, "uniform": 0}; sites = 0; allms = []
-    print(f"{'stratum':9s} {'runs':>4s} {'sites':>6s} {'stud ms med/p90':>16s} {'net ms med':>10s} {'improve % stud/teach/lnr/unif':>32s} {'same pick %':>11s}")
+    def rates(g, key):
+        n_ = sum(r["sites"] for r in g); return {k: sum(r[key][k] for r in g) / max(1, n_) for k in PICKS}
+    print("improve = child key below its parent's; beatmin = child key below the basin minimum. Picks: student, teacher,")
+    print("rsame = random legal move on the teacher's node (the registered 58 % / 34 % baseline), lnr = random lowest-node move, uniform = random legal pair.")
+    print(f"{'stratum':9s} {'runs':>4s} {'sites':>6s} {'ms med/mean/p90':>20s} {'net ms':>7s}  {'improve % ' + '/'.join(PICKS):>44s}  {'beatmin % ' + '/'.join(PICKS):>44s} {'low node % s/t':>14s} {'same %':>6s}")
+    allms = []
     for s in range(4):
         g = [r for r in rs if r["stratum"] == s]
         if not g: continue
-        ms = np.concatenate([r["student_ms"] for r in g]) if any(r["student_ms"] for r in g) else np.array([np.nan])
-        nms = np.concatenate([r["net_ms"] for r in g]); n_ = sum(r["sites"] for r in g); allms.append(ms)
-        imp = {k: sum(r["improve"][k] for r in g) for k in tot}
-        for k in tot: tot[k] += imp[k]
-        sites += n_
-        print(f"{names[s]:9s} {len(g):4d} {n_:6d} {np.median(ms):7.3f}/{np.percentile(ms, 90):7.3f} {np.median(nms):10.3f} " +
-              "/".join(f"{100 * imp[k] / max(1, n_):5.1f}" for k in tot).rjust(32) + f" {100 * sum(r['same_as_teacher'] for r in g) / max(1, n_):11.1f}")
-    ms = np.concatenate(allms); rate = {k: tot[k] / max(1, sites) for k in tot}
-    rec = (rate["student"] - rate["lnr"]) / (rate["teacher"] - rate["lnr"]) if rate["teacher"] > rate["lnr"] else float("nan")
-    recu = (rate["student"] - rate["uniform"]) / (rate["teacher"] - rate["uniform"]) if rate["teacher"] > rate["uniform"] else float("nan")
-    g1 = float(np.median(ms)) <= 3.0; g2 = rec >= 0.5
-    print(f"\nGate 1 (price): median student-site CPU {np.median(ms):.3f} ms (p90 {np.percentile(ms, 90):.3f}) <= 3 ms -> {'PASS' if g1 else 'FAIL'}")
-    print(f"Gate 2 (fidelity): improve rates student {100 * rate['student']:.1f} %, teacher {100 * rate['teacher']:.1f} %, "
-          f"random lowest-node {100 * rate['lnr']:.1f} %, uniform pair {100 * rate['uniform']:.1f} %; recovery {rec:.2f} (uniform: {recu:.2f}) >= 0.5 -> {'PASS' if g2 else 'FAIL'}")
-    print("BOTH GATES PASS" if g1 and g2 else "GATES FAIL")
+        ms = np.concatenate([r["student_ms"] for r in g]); nms = np.concatenate([r["net_ms"] for r in g]); n_ = sum(r["sites"] for r in g); allms.append(ms)
+        ri, rb = rates(g, "improve"), rates(g, "beatmin")
+        print(f"{names[s]:9s} {len(g):4d} {n_:6d} {np.median(ms):6.3f}/{ms.mean():6.3f}/{np.percentile(ms, 90):6.3f} {np.median(nms):7.3f}  " +
+              "/".join(f"{100 * ri[k]:.1f}" for k in PICKS).rjust(44) + "  " + "/".join(f"{100 * rb[k]:.1f}" for k in PICKS).rjust(44) +
+              f" {100 * sum(r['lownode']['student'] for r in g) / max(1, n_):6.1f}/{100 * sum(r['lownode']['teacher'] for r in g) / max(1, n_):5.1f}"
+              f" {100 * sum(r['same_as_teacher'] for r in g) / max(1, n_):6.1f}")
+    ms = np.concatenate(allms); ri, rb = rates(rs, "improve"), rates(rs, "beatmin")
+    def rec(r, base): return (r["student"] - r[base]) / (r["teacher"] - r[base]) if r["teacher"] > r[base] else float("nan")
+    g1 = float(np.median(ms)) <= 3.0 and float(ms.mean()) <= 3.0
+    g2 = rec(ri, "rsame") >= 0.5
+    g2b = rec(rb, "lnr") >= 0.5 and ri["student"] > ri["uniform"] and rb["student"] > rb["uniform"]
+    print(f"\nGate 1 (price): student-site CPU median {np.median(ms):.3f} ms, mean {ms.mean():.3f} ms (p90 {np.percentile(ms, 90):.3f}); both <= 3 ms -> {'PASS' if g1 else 'FAIL'}")
+    print(f"Gate 2 (registered: improve on parent, recovery over random-same-node >= 0.5): student {100 * ri['student']:.1f} %, teacher {100 * ri['teacher']:.1f} %, "
+          f"rsame {100 * ri['rsame']:.1f} % -> recovery {rec(ri, 'rsame'):.2f} -> {'PASS' if g2 else 'FAIL'}")
+    print(f"Gate 2b (control, not registered): beat-basin-minimum recovery over the lowest-node move {rec(rb, 'lnr'):.2f} >= 0.5, and the student "
+          f"beats the uniform pair on both rates ({100 * ri['student']:.1f} vs {100 * ri['uniform']:.1f}; {100 * rb['student']:.1f} vs {100 * rb['uniform']:.1f}) -> {'PASS' if g2b else 'FAIL'}")
+    print("GATES 1 and 2 PASS" if g1 and g2 else "GATES FAIL", "| control 2b", "PASS" if g2b else "FAIL")
 
 
 def main():
