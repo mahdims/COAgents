@@ -34,6 +34,12 @@ resampling control that keeps the best of as many trials of one random choice
 
 Priced oracles (G5): `<oracle>@<ms>` charges every decision <ms> of CPU and picks
 uniformly from the top third of the options by oracle rank instead of the best.
+    land-net@<ms>     the landing choice as a network would make it (amendment
+                      2026-12-22): 4 kicks, all kicks charged, <ms> per jump, pick
+                      uniformly from the best 2 of 4 by the swept key; only the
+                      sweeps of the 3 landings not kept are free.
+
+--stagnation sets the steps without a new basin minimum before a jump (default 12).
 
 The metric is the number of bins at each budget of --budgets (read from one run
 of the longest budget). Budgets are CPU seconds of the process.
@@ -143,6 +149,7 @@ def run_one(task) -> dict :
     if "@" in arm :
         (site_arm, ms) = arm.split("@") ; priced = float(ms) / 1000.
     else : site_arm = arm
+    assert site_arm != "land-net" or priced is not None, "land-net needs a price, e.g. land-net@6"
     oracle = site_arm.endswith("-oracle") or site_arm.endswith("-repeat")
     site = site_arm.rsplit("-", 1)[0] if oracle else None
     if site in ("land", "land8", "source") or site_arm in ("land-first", "land-lowkey") : oracle = False   # jump-side arms
@@ -177,7 +184,7 @@ def run_one(task) -> dict :
 
     def do_jump() :
         nonlocal uncharged, penalty
-        if site_arm in ("land-oracle", "land8-oracle", "land-first", "land-lowkey", "source-oracle") or (priced and site in ("land", "source")) :
+        if site_arm in ("land-oracle", "land8-oracle", "land-first", "land-lowkey", "source-oracle", "land-net") or (priced and site in ("land", "source")) :
             if site_arm == "source-oracle" :
                 srcs = sorted(minima, key=ad.search_key)[:8] or [best]
             else :
@@ -194,16 +201,20 @@ def run_one(task) -> dict :
             res = []
             for (land, tk) in outs :
                 t = time.process_time() ; d = sweep(ad, land, rng.getrandbits(32)) ; td = time.process_time() - t
-                res.append((ad.search_key(d), rng.random(), d, tk + td))
+                res.append((ad.search_key(d), rng.random(), d, tk + td, td))
             res.sort(key=lambda r : r[:2])
             pick = res[0]
             if priced : pick = res[rng.randrange(max(1, math.ceil(len(res) / 3)))] ; penalty += priced
-            uncharged += sum(r[3] for r in res) - pick[3]
+            if site_arm == "land-net" :
+                uncharged += sum(r[4] for r in res) - pick[4]    # kicks charged, other sweeps free
+            else :
+                uncharged += sum(r[3] for r in res) - pick[3]
             return pick[2]
         return ad.kick(best, random.Random(rng.getrandbits(32)))
 
+    stagnation = opts.get("stagnation", STAGNATION)
     while charged() < T :
-        if since >= STAGNATION or len(basin) >= BASIN_CAP :
+        if since >= stagnation or len(basin) >= BASIN_CAP :
             minima.append(basin_best.copy())
             sol = do_jump() ; jumps += 1
             basin = [sol] ; since = 0 ; basin_min = ad.search_key(sol) ; basin_best = sol
@@ -279,6 +290,7 @@ def cmd_run(a) :
                       tuple(float(b) for b in r["bins"]), json.dumps(r.get("mix") if r["arm"] == "mix" else None)))
     opts = {"kick" : a.kick, "cap" : a.eval_cap, "seed_share" : a.seed_share}
     if a.bounded : opts["bounded"] = [int(x) for x in a.bounded.split(",")]
+    if a.stagnation != STAGNATION : opts["stagnation"] = a.stagnation
     ok = json.dumps(opts, sort_keys=True)
     bk = tuple(float(b) for b in a.budgets)
     mk = lambda arm : json.dumps(mix if arm == "mix" else None)
@@ -413,6 +425,7 @@ def main() :
     r.add_argument("--key", default="sqfill", choices=("sqfill", "minfill"))
     r.add_argument("--mix", default="") ; r.add_argument("--out", required=True)
     r.add_argument("--kick", default="local", choices=("local", "share"))
+    r.add_argument("--stagnation", type=int, default=STAGNATION, help="steps without a new basin minimum before a jump")
     r.add_argument("--bounded", default="", help="moves applied once per call instead of to a local optimum, e.g. 6,7")
     r.add_argument("--eval-cap", type=int, default=400, help="bin packings tried per move call at most")
     r.add_argument("--seed-share", type=float, default=0., help="share of the budget spent on the constructive start (0: five sorted orders)")

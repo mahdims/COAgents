@@ -311,3 +311,39 @@ These change no reported number; every record above was produced before them.
 - The resume key of `run` now includes the budgets and the mix weights.
 - The rerun G1 numbers above were first quoted one budget early (5 and 10 s instead of
   10 and 20 s); corrected.
+
+## Amendment 2026-12-22: lower bar for the jump side (written before any run on indices 82 to 101 or 122 to 141)
+
+Mahdi decided on 2026-12-22 that the jump side gets a lower bar. The move side keeps the
+old result. A lower bar would not change it: the move oracle is at -0.04 pp, the node
+oracle's interval contains zero, and G2 fails.
+
+1. **Bar (jump side).** A site passes if, at each of 10, 20 and 40 s, its point estimate
+   is at least 0.10 pp (twice the A/A half-width), the lower end of its interval is above
+   0, and the sign test is under 5 %. This bar was chosen after seeing the rerun. On the
+   rerun, leave (lower ends 0.13 / 0.08) and landing (0.08 / 0.08) would pass it, so the
+   rerun only generates the hypothesis, and only the fresh instances below decide.
+2. **Leave is not carried forward.** Its oracle decides at every step. On the floor's
+   curve (about 0.12 pp per doubling of CPU) its headroom is used up at about 2 ms per
+   decision, far below a network call. It also jumps 2.4 times as often as its control
+   (2,541 against 1,073 per run), so its gain may come from a static setting.
+   Before anything else, a static check runs stagnation 4, 6 and 8 against 12 on the
+   tuning indices 50 to 61, 120 instances, 20 s, seed 0 (Mac, about 3 CPU-hours). This
+   check is report-only.
+3. **G4 (cost).** The same check as before, on the confirmation floor's curve, run to
+   80 s, with the multiple for the lower end of the interval reported beside it.
+4. **G5 (price), landing only, decides admission.** This uses a new arm, `land-net@<ms>`.
+   It draws 4 kicks and charges all of them, plus <ms> per jump. It picks uniformly from
+   the best 2 of the 4 by swept key, and only the sweeps of the 3 landings not kept are
+   free. Prices are 2, 6, 18 and 54 ms.
+   By the original rule (54 / 162 ms), landing fails on arithmetic alone: 54 ms leaves
+   about a quarter of the jumps. The amended rule: the bar of point 1 must hold at 6 ms
+   against land-first, and a landing head is built only if it measures at most 2 ms per
+   jump on the same core. The 54 ms row is reported as the original rule.
+5. **Confirmation.** Indices 82 to 101 and 122 to 141, 400 instances, same ten cells,
+   bounded move set (`--bounded 6,7`), local kick, stagnation 12. Arms:
+   - the floor (sweep) with seeds 0 and 1, run to 80 s, for A/A and the curve;
+   - land-first, land-oracle and land-net@2/6/18/54 with seed 0, run to 40 s.
+   One run, no repeat.
+6. **Where.** Fir, one core per task, one node type, all arms of an instance in one
+   task. The A/A and the curve are measured again there. About 65 CPU-hours.
