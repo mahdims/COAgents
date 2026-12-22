@@ -123,8 +123,9 @@ def start_plan(i : int) -> typing.Tuple[ str , str , float ] :
     return (heur[r % 3], SORT_KEYS[(r // 3) % len(SORT_KEYS)], 0.2)
 
 
-def multistart(inst, starts : int, seed : int, lower : int = 0, check : bool = True) -> typing.Dict :
-    """Runs `starts` constructive starts (stopping early when one reaches `lower`).
+def multistart(inst, starts : int, seed : int, lower : int = 0, check : bool = True, seconds : float = 0.) -> typing.Dict :
+    """Runs `starts` constructive starts (stopping early when one reaches `lower`,
+    or when `seconds` of CPU are used, if given).
 
     Returns the best solution, its bin count, the best count after each start
     with the cumulative CPU seconds, the best count per heuristic, and how many
@@ -149,5 +150,6 @@ def multistart(inst, starts : int, seed : int, lower : int = 0, check : bool = T
             if best is None or sol.bins < best.bins : best = sol
         curve.append((i + 1, time.process_time() - t0, best.bins if best is not None else None))
         if best is not None and best.bins <= lower : break
+        if seconds and time.process_time() - t0 >= seconds : break
     return {"best" : best, "bins" : best.bins, "curve" : curve, "per_heur" : per_heur, "lost" : lost,
             "lost_better" : lost_better, "cpu" : time.process_time() - t0, "starts_run" : len(curve)}
