@@ -135,8 +135,9 @@ counts instances by bins; a site passes when the lower end of the interval is at
 
 - **Move side: nothing to choose.** Picking the best of the eight moves is no better
   than retrying one random move as often (-0.04 pp), and choosing the node or looking
-  one sweep ahead adds less than 0.1 pp. These are free oracles, so a learned head can
-  only do worse.
+  one sweep ahead adds less than 0.1 pp. The move and node oracles are free, so a
+  learned head can only do worse. (The descent oracle in this run was charged for its
+  lookahead sweep by mistake; see the amendment.)
 - **Jump side: real but small.** Choosing when to leave (+0.24 pp at 10 s, sign test
   p < 0.001) and choosing among four landings (+0.13 and +0.14 pp, p < 0.005) beat their
   controls consistently but stay below the threshold; the lower ends are 0.16 and 0.04
@@ -170,13 +171,13 @@ at 20 s.
   floor's margin over the multistart.
 - No move takes more than half of the floor's CPU (swap has the largest share, 35 %).
 
-### Gate table
+### Gate table (first run, superseded by the rerun below)
 
 | | Bin packing, move side | Bin packing, jump side |
 |---|---|---|
 | P0 | Passes: 12 of 30 cells with room | same |
 | G0 | Threshold 0.3 pp (A/A half-width 0.08 to 0.09 pp) | same |
-| G1 | Passes: the floor beats the multistart by 0.72 to 0.77 pp | same floor |
+| G1 | Passes the multistart guard (0.72 to 0.77 pp); published reference not tested | same floor |
 | G2 | Fails: merge-split alone matches the floor, ruin alone is within the threshold | not applicable |
 | G3 | Fails: move -0.04, node +0.08, descent +0.04 pp; joint not run (futility) | Fails: leave +0.24 / +0.12, landing +0.13 / +0.14, source -0.05 / +0.04 pp; lower ends below 0.3 |
 | G4, G5 | Not reached | Not reached |
@@ -257,3 +258,41 @@ Bounded to one change per call, merge-split alone and ruin alone are still withi
 at 10 s). Rule (b) passes: no removal costs more than 0.20 pp. By the stop rule the move
 side is **not admitted**, and the move, node, descent and joint pairs are not run. The
 jump-side pairs run on the bounded set.
+
+**Jump side on the bounded set: no site passes.** Indices 102 to 121, 200 instances:
+
+| site | headroom @10 s | headroom @20 s | passes |
+|---|---|---|---|
+| leave | +0.21 +- 0.08 (38/160/2) | +0.16 +- 0.08 (32/165/3) | no |
+| landing (best of 4 after a sweep, against one) | +0.15 +- 0.07 (27/170/3) | +0.16 +- 0.08 (29/167/4) | no |
+| landing, lowest key before the sweep | -0.04 +- 0.07 | -0.02 +- 0.07 | no |
+| source (corrected: 8 stored basin bests, against 8 landings from the best) | -0.03 +- 0.08 | -0.04 +- 0.08 | no |
+
+Leave and landing again beat their controls on almost every instance where they differ
+(sign test p < 0.001) and again stay below 0.3 pp; the lower ends are 0.13 and 0.07 pp at
+10 s. The corrected source oracle gains nothing.
+
+## Final gate table (rerun, bounded move set)
+
+| | Bin packing, move side | Bin packing, jump side |
+|---|---|---|
+| P0 | Passes: 12 of 30 cells with room | same |
+| G0 | Threshold 0.3 pp (A/A half-width 0.05 pp) | same |
+| G1 | Passes the multistart guard (0.53 to 0.60 pp); published reference not tested | same floor |
+| G2 | Fails rule (a): bounded merge-split alone +0.24 / +0.16 pp and bounded ruin alone +0.18 / +0.09 pp from the floor | not applicable |
+| G3 | Not run (stop rule after G2); first run, unbounded: move -0.04, node +0.08, descent +0.04 pp | Fails: leave +0.21 / +0.16, landing +0.15 / +0.16, source -0.03 / -0.04 pp |
+| G4, G5 | Not reached | Not reached |
+| Outcome | **Not admitted** | **Not admitted** |
+
+**What this means for the plan.** By section 11.2 item 5, the search for a far-transfer
+problem for the move network stops: on bin packing, as on routing and job shop, choosing
+among moves is not worth a network, and here two whole-bin repacking moves carry the
+search even when bounded. On the jump side, the leave and landing decisions are the only
+consistent effects across problems (the same pattern as H0(c) on routing): real, about
+half the threshold, and with a cheap stand-in (lowest landing key) that captures none of
+it. Whether to lower the bar for jump-side decisions, and so run G4, G5 and the
+confirmation for leave and landing, is a design decision for the shared-modules plan,
+not something this gate can settle.
+
+Rerun records: `agents/workstreams/binpacking-gate/reports/2026-12-17_rerun_*.jsonl` and
+`2026-12-18_rerun_g3jump.jsonl`.
