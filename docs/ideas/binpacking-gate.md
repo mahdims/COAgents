@@ -311,3 +311,84 @@ These change no reported number; every record above was produced before them.
 - The resume key of `run` now includes the budgets and the mix weights.
 - The rerun G1 numbers above were first quoted one budget early (5 and 10 s instead of
   10 and 20 s); corrected.
+
+## Amendment 2026-12-22: lower bar for the jump side (written before any run on indices 82 to 101 or 122 to 141)
+
+Mahdi decided on 2026-12-22 that the jump side gets a lower bar. The move side keeps the
+old result. A lower bar would not change it: the move oracle is at -0.04 pp, the node
+oracle's interval contains zero, and G2 fails.
+
+1. **Bar (jump side).** A site passes if, at each of 10, 20 and 40 s, its point estimate
+   is at least 0.10 pp (twice the A/A half-width), the lower end of its interval is above
+   0, and the sign test is under 5 %. This bar was chosen after seeing the rerun. On the
+   rerun, leave (lower ends 0.13 / 0.08) and landing (0.08 / 0.08) would pass it, so the
+   rerun only generates the hypothesis, and only the fresh instances below decide.
+2. **Leave is not carried forward.** Its oracle decides at every step. On the floor's
+   curve (about 0.12 pp per doubling of CPU) its headroom is used up at about 2 ms per
+   decision, far below a network call. It also jumps 2.4 times as often as its control
+   (2,541 against 1,073 per run), so its gain may come from a static setting.
+   Before anything else, a static check runs stagnation 4, 6 and 8 against 12 on the
+   tuning indices 50 to 61, 120 instances, 20 s, seed 0 (Mac, about 3 CPU-hours). This
+   check is report-only.
+3. **G4 (cost).** The same check as before, on the confirmation floor's curve, run to
+   80 s, with the multiple for the lower end of the interval reported beside it.
+4. **G5 (price), landing only, decides admission.** This uses a new arm, `land-net@<ms>`.
+   It draws 4 kicks and charges all of them, plus <ms> per jump. It picks uniformly from
+   the best 2 of the 4 by swept key, and only the sweeps of the 3 landings not kept are
+   free. Prices are 2, 6, 18 and 54 ms.
+   By the original rule (54 / 162 ms), landing fails on arithmetic alone: 54 ms leaves
+   about a quarter of the jumps. The amended rule: the bar of point 1 must hold at 6 ms
+   against land-first, and a landing head is built only if it measures at most 2 ms per
+   jump on the same core. The 54 ms row is reported as the original rule.
+5. **Confirmation.** Indices 82 to 101 and 122 to 141, 400 instances, same ten cells,
+   bounded move set (`--bounded 6,7`), local kick, stagnation 12. Arms:
+   - the floor (sweep) with seeds 0 and 1, run to 80 s, for A/A and the curve;
+   - land-first, land-oracle and land-net@2/6/18/54 with seed 0, run to 40 s.
+   One run, no repeat.
+6. **Where.** Fir, one core per task, one node type, all arms of an instance in one
+   task. The A/A and the curve are measured again there. About 65 CPU-hours.
+
+## Confirmation results (amended bar, 2026-12-22)
+
+Fir job 12432373: 400 tasks, one core each, all completed. Instances: indices 82 to 101
+and 122 to 141, 400 instances. Records:
+`agents/workstreams/binpacking-gate/reports/2026-12-22_confirm_fir.jsonl`.
+
+**A/A on Fir.** Floor seed 0 minus seed 1: -0.007 +- 0.052 pp at 10 s, -0.017 +- 0.045 at
+20 s, -0.039 +- 0.050 at 40 s and +0.001 +- 0.056 at 80 s. The resolution is as planned.
+
+**Floor curve** (excess over the bound): 1.753 % at 10 s, 1.619 % at 20 s, 1.504 % at
+40 s and 1.371 % at 80 s, about 0.12 to 0.13 pp per doubling.
+
+**Landing** against land-first (the control minus the arm, in pp; better/same/worse;
+sign p). Pass means a point of at least 0.10, a lower end above 0 and p < 0.05 at all
+three budgets.
+
+| arm | @10 s | @20 s | @40 s | jumps | passes |
+|---|---|---|---|---|---|
+| land-oracle (free) | +0.069 +- 0.060, 42/347/11, <0.001 | +0.063 +- 0.050, 39/351/10, <0.001 | +0.063 +- 0.054, 38/351/11, <0.001 | 2,009 | no |
+| land-net@2 | +0.030 +- 0.055, 35/348/17, 0.018 | +0.005 +- 0.058, 33/349/18, 0.049 | +0.041 +- 0.057, 33/352/15, 0.013 | 1,540 | no |
+| land-net@6 | +0.012 +- 0.057, 33/348/19, 0.070 | -0.018 +- 0.060, 31/347/22, 0.272 | +0.030 +- 0.057, 31/352/17, 0.059 | 1,260 | no |
+| land-net@18 | -0.026 +- 0.059 | -0.055 +- 0.063 | -0.023 +- 0.061 | 849 | no |
+| land-net@54 | -0.138 +- 0.069 | -0.117 +- 0.060 | -0.112 +- 0.066 | 453 | no |
+
+land-first makes 1,726 jumps.
+
+- **G3 at the lower bar: fails.** The free landing oracle is real: it wins on about 4
+  instances for each one it loses, and p < 0.001. Its size is 0.06 to 0.07 pp, below the
+  0.10 pp point. That is less than half the rerun's +0.15 pp, the expected shrinkage for
+  a bar chosen after seeing the rerun.
+- **G4.** The free headroom is worth about 1.4 to 1.5 times the CPU on the floor curve.
+  The lower end of the interval is worth about 1.05 times.
+- **G5 fails at 6 ms**, the deciding price: the interval contains 0 at every budget. At
+  54 ms (the original rule) landing loses 0.11 to 0.14 pp.
+- **Leave** was not carried forward (point 2 of the amendment). The static check on the
+  tuning indices found no gain from jumping sooner. Stagnation 8, 6 and 4 against 12 were
+  within +-0.1 pp of it at 5, 10 and 20 s, with intervals containing 0
+  (`reports/2026-12-22_stagnation.jsonl`).
+
+**Result at the lower bar: the jump side is not admitted either.** The final result is
+unchanged: 2D bin packing is not admitted on either side. One thing does hold up on fresh
+instances: a better landing choice is worth a small, consistent amount (about 0.065 pp,
+or about 1.4 times the CPU). But a head would need to cost under about 2 ms per jump just
+to keep part of it, and even a 2 ms head fails the bar here.
