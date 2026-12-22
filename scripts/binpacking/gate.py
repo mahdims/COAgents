@@ -276,6 +276,12 @@ def at(trace, budget : float) -> int :
     return v
 
 
+def common_budgets(recs) -> list :
+    """The budgets every record has (a file can mix runs of different lengths)."""
+    common = set.intersection(*(set(r["bins"]) for r in recs))
+    return sorted(common, key=float)
+
+
 def parse_cells(cells) :
     return [tuple(int(x) for x in c.split("x")) for c in cells]
 
@@ -335,7 +341,7 @@ def interval(d) :
 def cmd_report(a) :
     recs = [json.loads(l) for f in a.files for l in open(f)]
     if a.cells : recs = [r for r in recs if (r["cls"], r["n"]) in set(parse_cells(a.cells))]
-    budgets = [str(b) for b in recs[0]["budgets"]]
+    budgets = common_budgets(recs)
     arms = sorted({r["arm"] for r in recs})
     insts = {(r["cls"], r["n"], r["index"]) for r in recs}
     print(f"{len(insts)} instances, cells {sorted({(r['cls'], r['n']) for r in recs})}, seeds {sorted({r['seed'] for r in recs})}, key {sorted({r['key'] for r in recs})}\n")
@@ -368,7 +374,7 @@ SITE_PAIRS = (("move", "move-oracle", "move-repeat"), ("node", "node-oracle", "n
 def cmd_sites(a) :
     """G3: one pooled comparison per site, control minus oracle (positive = the oracle is better), in pp."""
     recs = [json.loads(l) for f in a.files for l in open(f)]
-    budgets = [str(b) for b in recs[0]["budgets"]]
+    budgets = common_budgets(recs)
     print("| site | oracle | control | n | " + " | ".join(f"headroom @{b}: pp ± 95 %, oracle better/same/worse, sign p" for b in budgets) + f" | passes (lower end >= {a.threshold}) |")
     print("|---|---|---|---|" + "---|" * len(budgets) + "---|")
     for (site, orc, ctl) in SITE_PAIRS :
