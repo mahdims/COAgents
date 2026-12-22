@@ -1,0 +1,6 @@
+{"main": {},
+ "student": {"opts": {"moveStudent": "STUDENT_NPZ"}},
+ "ctl1.0": {"sites": ["start", "warm"], "site_charge_ms": 1.0},
+ "start": {"sites": ["start", "warm"]},
+ "never": {"never": true},
+ "netfree": {"netfree": true}}
