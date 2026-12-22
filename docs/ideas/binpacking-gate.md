@@ -235,9 +235,9 @@ allowance (bounded random +0.15 and +0.08).
 **A/A.** Bounded floor on indices 102 to 121, two seeds: half-width 0.055 pp at 10 s and
 0.048 pp at 20 s; the threshold stays **0.3 pp**.
 
-**G1 passes.** Floor minus multistart: -0.53 +- 0.13 pp at 10 s (fewer bins on 73
-instances, more on 5) and -0.60 +- 0.13 pp at 20 s (82 against 3), p < 0.001; 200 items
--0.69 and -0.72, 500 items -0.38 and -0.47.
+**G1 passes.** Floor minus multistart: -0.60 +- 0.13 pp at 10 s (fewer bins on 82
+instances, more on 3) and -0.67 +- 0.13 pp at 20 s (91 against 1), p < 0.001; 200 items
+-0.72 and -0.75, 500 items -0.47 and -0.59.
 
 **G2 fails rule (a) again.** Indices 102 to 109, 80 instances; difference to the floor
 in pp, @10 / @20 s; the floor's margin over the multistart here is 0.66 / 0.72 pp.
@@ -278,7 +278,7 @@ Leave and landing again beat their controls on almost every instance where they 
 |---|---|---|
 | P0 | Passes: 12 of 30 cells with room | same |
 | G0 | Threshold 0.3 pp (A/A half-width 0.05 pp) | same |
-| G1 | Passes the multistart guard (0.53 to 0.60 pp); published reference not tested | same floor |
+| G1 | Passes the multistart guard (0.60 to 0.67 pp); published reference not tested | same floor |
 | G2 | Fails rule (a): bounded merge-split alone +0.24 / +0.16 pp and bounded ruin alone +0.18 / +0.09 pp from the floor | not applicable |
 | G3 | Not run (stop rule after G2); first run, unbounded: move -0.04, node +0.08, descent +0.04 pp | Fails: leave +0.21 / +0.16, landing +0.15 / +0.16, source -0.03 / -0.04 pp |
 | G4, G5 | Not reached | Not reached |
@@ -296,3 +296,18 @@ not something this gate can settle.
 
 Rerun records: `agents/workstreams/binpacking-gate/reports/2026-12-17_rerun_*.jsonl` and
 `2026-12-18_rerun_g3jump.jsonl`.
+
+## Code changes after the review (2026-12-22)
+
+These change no reported number; every record above was produced before them.
+
+- Ruin now checks the evaluation cap inside the reinsertion loop as well. The recorded
+  runs checked it once per attempt, so one ruin call could do more than `eval_cap`
+  packings. Its CPU was charged, so the comparisons stand.
+- With `--seed-share`, the trace now starts with the multistart's own improvements, and
+  `at()` fails for a budget before the first solution instead of crediting a later one.
+  Only the tuning diagnostic used a seed share, and its first entry came before both
+  budgets.
+- The resume key of `run` now includes the budgets and the mix weights.
+- The rerun G1 numbers above were first quoted one budget early (5 and 10 s instead of
+  10 and 20 s); corrected.

@@ -19,7 +19,7 @@ Moves, each a first-improvement descent on the key that stops at a local
 optimum or after its evaluation cap. Sources are the SOURCES weakest bins.
     0  relocate      one item to another bin
     1  swap          two items between bins
-    2  swap 2-1      two items of a weak bin against one larger item
+    2  swap 2-1      two items of a weak bin against one smaller item
     3  empty         move every item of a weak bin to other bins (fullest first)
     4  reorder       relocate with the target bin's order searched (random orders)
     5  block         a block of small items of a weak bin against one large item
@@ -351,6 +351,8 @@ class BinPackingAdapter :
             changes = {b : [] for b in ruined}
             left = []
             for j in pool :
+                # The evaluation cap also holds inside one reinsertion (from 2026-12-22)
+                if self.evals > self.eval_cap : return False
                 placed = False
                 for b in self._targets(sol, -1, self.area[j]) :
                     if b in ruined : continue

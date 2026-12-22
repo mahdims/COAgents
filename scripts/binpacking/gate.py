@@ -161,7 +161,13 @@ def run_one(task) -> dict :
     minima = [] ; basin_best = start
     since = 0 ; steps = 0 ; jumps = 0
     calls = np.zeros(N_MOVES, np.int64) ; cpu = np.zeros(N_MOVES) ; hits = np.zeros(N_MOVES, np.int64)
-    trace = [(round(charged(), 4), best.n_bins)]
+    if opts["seed_share"] > 0 :
+        # The multi-start's own improvements, so a budget inside its share is credited correctly
+        trace = [(round(c, 4), b) for (_, c, b) in ms["curve"] if b is not None]
+        trace = [t for (k, t) in enumerate(trace) if k == 0 or t[1] < trace[k - 1][1]]
+        if best.n_bins < trace[-1][1] : trace.append((round(charged(), 4), best.n_bins))
+    else :
+        trace = [(round(charged(), 4), best.n_bins)]
 
     def note_best(sol, k) :
         nonlocal best, best_key
@@ -250,7 +256,9 @@ def run_one(task) -> dict :
 
 
 def at(trace, budget : float) -> int :
-    """Best bin count at a charged CPU budget."""
+    """Best bin count at a charged CPU budget. A budget before the first entry has
+    no solution yet and is an error."""
+    if budget < trace[0][0] : raise ValueError(f"budget {budget} s is before the first solution at {trace[0][0]} s")
     v = trace[0][1]
     for (t, b) in trace :
         if t <= budget : v = b
@@ -267,12 +275,16 @@ def cmd_run(a) :
     done = set()
     if os.path.exists(a.out) :
         for l in open(a.out) :
-            r = json.loads(l) ; done.add((r["cls"], r["n"], r["index"], r["arm"], r["seed"], r["key"], json.dumps(r.get("opts"), sort_keys=True)))
+            r = json.loads(l) ; done.add((r["cls"], r["n"], r["index"], r["arm"], r["seed"], r["key"], json.dumps(r.get("opts"), sort_keys=True),
+                      tuple(float(b) for b in r["bins"]), json.dumps(r.get("mix") if r["arm"] == "mix" else None)))
     opts = {"kick" : a.kick, "cap" : a.eval_cap, "seed_share" : a.seed_share}
     if a.bounded : opts["bounded"] = [int(x) for x in a.bounded.split(",")]
     ok = json.dumps(opts, sort_keys=True)
+    bk = tuple(float(b) for b in a.budgets)
+    mk = lambda arm : json.dumps(mix if arm == "mix" else None)
+    # The done-key includes the budgets and the mix weights, so a run with other ones is not skipped
     tasks = [(c, n, i, arm, s, tuple(a.budgets), a.key, mix, opts) for (c, n) in parse_cells(a.cells) for i in range(a.first, a.first + a.count)
-             for s in a.seeds for arm in a.arms if (c, n, i, arm, s, a.key, ok) not in done]
+             for s in a.seeds for arm in a.arms if (c, n, i, arm, s, a.key, ok, bk, mk(arm)) not in done]
     print(f"{len(tasks)} runs of {max(a.budgets)} s on {a.workers} workers", flush=True)
     with open(a.out, "a") as f, ProcessPoolExecutor(a.workers) as ex :
         for (k, r) in enumerate(ex.map(run_one, tasks, chunksize=1)) :
