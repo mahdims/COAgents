@@ -16,7 +16,6 @@ sys.path.append(path.join(PARENTDIR , "./model/"))
 from ALNSLocal import ALNSLocal
 from Algorithm import Algorithm
 
-STUDENT_WEIGHTS = path.join("model", "weights", "move_student_vrp.npz")   # card 0020
 from ParameterReader import ParameterReader
 from VRPSolution import Solution
 # This have issues in parallel environment
@@ -29,6 +28,10 @@ from distoryHH import destroy_edges, adj_matrix_to_routes, complete_solution,  r
 from problems.vrp import VRPAdapter, VRPHeatmapModule
 
 BASEDIR = path.dirname(path.dirname(path.abspath(__file__)))
+
+STUDENT_WEIGHTS = path.join("model", "weights", "move_student_vrp.npz")   # card 0020
+STUDENT_PROBLEMS = ("cvrp", "vrptw")   # the weights are trained on the routing move set only
+
 
 class HyperHeuristic(Algorithm):
     def __init__(self, instance : ParameterReader, model : th.nn.Module, modelE2E : th.nn.Module, problem_type : str, device_id : int = 0, verbose : bool = True,
@@ -108,7 +111,7 @@ class HyperHeuristic(Algorithm):
         self.moveFreshOnly = 1
         # Distilled student (model/student.py) used instead of the move network at improve sites:
         # network calls after the first of a basin, warm-start basin excluded (autoresearch card 0020).
-        # On by default (owner decision, 2026-12-23). False/0/"" = off, the earlier behaviour; True/1 = the in-repo weights STUDENT_WEIGHTS; a string = a weights path,
+        # On by default for cvrp/vrptw (owner decision, 2026-12-23); other problems ignore it. False/0/"" = off, the earlier behaviour; True/1 = the in-repo weights STUDENT_WEIGHTS; a string = a weights path,
         # relative to the repository root unless absolute.
         self.moveStudent = True
         self.student = None
@@ -513,7 +516,7 @@ class HyperHeuristic(Algorithm):
             self.stall = StallPolicy(self.adapter, self.stallPolicy, self.stallCandidates, self.stallFree, self.stallGate)
             self.stall.charge = self.stallCharge ; self.stall.top_k = self.stallTopK
         clockEveryIter = self.descendRootSweeps > 0 or self.stall is not None
-        if self.moveStudent :
+        if self.moveStudent and self.problem_type in STUDENT_PROBLEMS :
             from student import Student
             w = STUDENT_WEIGHTS if self.moveStudent is True or self.moveStudent in (1, "1", "true") else str(self.moveStudent)
             self.student = Student(w if path.isabs(w) else path.join(path.dirname(path.dirname(path.abspath(__file__))), w))

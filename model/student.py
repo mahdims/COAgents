@@ -19,6 +19,9 @@ def featurize(sample) -> np.ndarray:
     customer features of v; one-hot of the move that created the solution; moves already tried from it;
     basin size and number of children."""
     n = int(np.asarray(sample.n).sum()); l = int(np.asarray(sample.l).reshape(-1)[0]); S = int(sample.s)
+    if S != N_MOVES:
+        raise ValueError(f"student weights expect {N_MOVES} moves per solution, the adapter gives {S}: "
+                         "they are trained for the routing problems only")
     u = np.asarray(sample.u, dtype=np.float32)
     vi = np.asarray(sample.v, dtype=np.float32).reshape(n, l, -1)[:, :, :6]
     c = u[:, 0]; cmin = c.min()
