@@ -1,4 +1,4 @@
-"""Run trace10.py over a generated harness set for a set of arms, interleaved, in parallel, one core per run.
+"""Run trace11.py over a generated harness set for a set of arms, interleaved, in parallel, one core per run.
 
 python run10.py <checkout> <set dir> <outdir> <arms.json> --seeds 21 22 --workers 62 [--tier T2] [--only a b] [--inst k]
 
@@ -46,7 +46,7 @@ def main():
                 out = os.path.join(a.outdir, name, f"{src}__s{seed}.json")
                 if os.path.exists(out): continue
                 budget = (10.0 if n == 50 else 20.0) if a.tier == "T1" else (30.0 if n == 50 else 60.0)
-                jobs.append((out, [sys.executable, os.path.join(HERE, "trace10.py"), a.repo, path, pt, str(seed), str(budget), out, json.dumps(arms[name])]))
+                jobs.append((out, [sys.executable, os.path.join(HERE, "trace11.py"), a.repo, path, pt, str(seed), str(budget), out, json.dumps(arms[name])]))
     print(len(jobs), "jobs", flush=True)
     if a.dry:
         for out, cmd in jobs[:3]: print(" ".join(cmd))
@@ -64,7 +64,11 @@ def main():
         os.makedirs(os.path.dirname(out), exist_ok=True)
         c = free.get() if free is not None else None
         try:
-            r = subprocess.run((["taskset", "-c", str(c)] if c is not None else []) + cmd, capture_output=True, text=True, env=env)
+            try:   # wall guard: free arms run several times their charged CPU; a hung run must not hold the job
+                r = subprocess.run((["taskset", "-c", str(c)] if c is not None else []) + cmd, capture_output=True, text=True, env=env,
+                                   timeout=10 * float(cmd[-3]) + 300)
+            except subprocess.TimeoutExpired as ex_:
+                r = subprocess.CompletedProcess(cmd, 124, "", f"timeout after {ex_.timeout:.0f} s")
         finally:
             if c is not None: free.put(c)
         if r.returncode != 0 or not os.path.exists(out):

@@ -1,0 +1,8 @@
+{"main": {},
+ "never": {"never": true},
+ "jumpfree": {"jumpfree": true},
+ "min4-free": {"min4": {"k": 4, "charge_ms": 0.0, "beams_charged": false}},
+ "rand-eq": {"rand": "eq"},
+ "rand-cheap": {"rand": "cheap"},
+ "tailfree": {"tailfree": true},
+ "pat6": {"pat": 6}}

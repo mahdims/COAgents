@@ -1,4 +1,4 @@
-"""Decision-equivalence check of trace10.py, ITER_CAP iterations, one instance per stratum, two seeds.
+"""Decision-equivalence check of trace11.py, ITER_CAP iterations, one instance per stratum, two seeds.
 
 python eq10.py <checkout> <outdir> (--set <set dir> | --inst <file>:<cvrp|vrptw> ...) [--cap 300] [--workers 8]
 
@@ -42,8 +42,8 @@ def worker(repo, inst, pt, seed, cap, out):
     alg.solve(verbose=False)
     json.dump({"log": log}, open(out, "w"))
 
-ARMS = json.load(open(os.path.join(HERE, "arms10.json")))
-USE = ["main", "netfree", "rp1.5", "rp3", "ctl1.5", "start", "main+B", "rp1.5-top3"]
+ARMS = json.load(open(os.path.join(HERE, "arms10.json"))); ARMS.update({k: v for k, v in json.load(open(os.path.join(HERE, "arms11.json"))).items() if k in ("jumpfree", "tailfree")})
+USE = ["main", "netfree", "rp1.5", "rp3", "ctl1.5", "start", "main+B", "rp1.5-top3", "jumpfree", "tailfree"]
 
 def main():
     ap = argparse.ArgumentParser()
@@ -63,7 +63,7 @@ def main():
     for k, (path, pt) in enumerate(insts):
         for seed in a.seeds:
             for arm in USE:
-                jobs.append([sys.executable, os.path.join(HERE, "trace10.py"), a.repo, path, pt, str(seed), "0", f"{a.outdir}/t_{arm}_{k}_{seed}.json", json.dumps(ARMS[arm])])
+                jobs.append([sys.executable, os.path.join(HERE, "trace11.py"), a.repo, path, pt, str(seed), "0", f"{a.outdir}/t_{arm}_{k}_{seed}.json", json.dumps(ARMS[arm])])
             jobs.append([sys.executable, __file__, "--worker", a.repo, path, pt, str(seed), str(a.cap), f"{a.outdir}/u_{k}_{seed}.json"])
     def run(cmd):
         r = subprocess.run(cmd, capture_output=True, text=True, env=env); return r.returncode, r.stderr[-600:]
@@ -77,7 +77,7 @@ def main():
     for k, (path, pt) in enumerate(insts):
         for seed in a.seeds:
             mn = dec("main", k, seed); u = json.load(open(f"{a.outdir}/u_{k}_{seed}.json"))["log"]
-            checks = [("main = unwrapped", mn, u)] + [(f"{x} = main", dec(x, k, seed), mn) for x in ("netfree", "rp1.5", "rp3")] + \
+            checks = [("main = unwrapped", mn, u)] + [(f"{x} = main", dec(x, k, seed), mn) for x in ("netfree", "rp1.5", "rp3", "jumpfree", "tailfree")] + \
                      [("ctl1.5 = start", dec("ctl1.5", k, seed), dec("start", k, seed))]
             line = []
             for name, x, y in checks:

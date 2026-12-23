@@ -1,4 +1,17 @@
-"""Round-10 tracer (batch 1 of docs/autoresearch/ideas/round10-review.md): trace9.py plus
+"""Round-11 tracer (jumps and landings, card 0021): trace10.py plus
+
+  jumpfree true: the CPU of every jump (heat map, beam, fallback) is not charged.
+  rand     "eq" | "cheap": the beam ignores the heat map: routes to rebuild are drawn uniformly and the beam runs on a
+           flat map (0.5 everywhere). "eq" still computes the heat-map row as main does (charged) and discards it;
+           "cheap" makes no heat-map call.
+  tailfree true: decisions unchanged; at each jump the charged CPU since the basin's last new minimum (stamped in
+           the history update) is refunded.
+  pat      k: jump after k consecutive moves without a new basin minimum (main: 12). The tracer counts them and
+           returns the (-1, -1, -1) sentinel from the wrapped predictMove and lowestNodeRandomMove, which makes the
+           solver jump at the next iteration.
+Logged: "r11" (refunded tail seconds, sentinels returned, rand beams and their failures).
+
+Round-10 tracer (batch 1 of docs/autoresearch/ideas/round10-review.md): trace9.py plus
 
   rp       {"ms": m, "top3": bool}: the network decides every call as in main; at improve sites (calls after the
            first of a basin, warm-start basin excluded) the call's CPU is not charged and m ms is charged instead
@@ -95,6 +108,8 @@ def charged(): return pt() - A["uncharged"]
 ctx = {"where": "solver", "after_jump": False}
 RP = ARM.get("rp"); BB = ARM.get("B"); SCM = float(ARM.get("site_charge_ms", 0.0))
 trng = random.Random(1000003 * SEED + 29)
+R11 = {"stall": 0, "min": float("inf"), "min_t": None, "tail_s": 0.0, "sentinels": 0, "rand_beams": 0, "rand_fail": 0}
+PAT = int(ARM.get("pat", 0)); RAND = ARM.get("rand")
 bstate = {"exc": 0, "inc": float("inf"), "fired": 0, "checked": 0, "infeasible": 0, "capped": 0}
 last = {}
 decisions = []; imp = []; basins = []; calls = []
@@ -106,6 +121,8 @@ def upd(self, vertex, heuristic, sample):
     r = _upd(self, vertex, heuristic, sample)
     c = float(self.get_cost(len(self) - 1)[-1 if vertex >= 0 else 0])
     if CAP: decisions.append((int(vertex), int(heuristic), c))
+    if vertex < 0 or c < R11["min"]: R11["min"] = c; R11["stall"] = 0; R11["min_t"] = charged()
+    elif ctx["where"] == "solver": R11["stall"] += 1
     if alg is not None and basins:
         b = basins[-1]
         if vertex >= 0 and ctx["where"] == "solver":
@@ -159,6 +176,8 @@ def canon_sol(sol):
     return hashlib.blake2b(repr(tuple(sorted(rs))).encode(), digest_size=8).hexdigest()
 seen = {"min": set(), "land": set()}
 def jump(self, history, best_code, iteration, n_jumps, rng):
+    if ARM.get("tailfree") and R11["min_t"] is not None:
+        dt_ = max(0.0, charged() - R11["min_t"]); A["uncharged"] += dt_; R11["tail_s"] += dt_
     if basins: basins[-1]["end_cpu"] = round(charged(), 4)   # the basin's own work ends where the jump starts
     tu = pt()
     if len(history):                                         # the basin being left: its minimum, repeated or new (uncharged)
@@ -182,7 +201,8 @@ def jump(self, history, best_code, iteration, n_jumps, rng):
                 else: bstate["infeasible"] += 1
         if origin == "min": bstate["exc"] += 1
         else: bstate["exc"] = 0
-    t = pt(); r = _jump(self, history, best_code, iteration, n_jumps, rng); A["jump_cpu"] += pt() - t; A["jumps"] += 1
+    t = pt(); r = _jump(self, history, best_code, iteration, n_jumps, rng); dj = pt() - t; A["jump_cpu"] += dj; A["jumps"] += 1
+    if ARM.get("jumpfree"): A["uncharged"] += dj
     tu = pt(); hl = canon_sol(r[0]); land_rep = hl in seen["land"] or hl in seen["min"]; seen["land"].add(hl); A["uncharged"] += pt() - tu
     basins.append({"i": len(basins), "iter": alg.iter, "cpu": round(charged(), 4), "kind": r[1], "land": None, "min": float("inf"),
                    "size": 1, "moves": 0, "calls": 0, "nocalls": 0, "desc_steps": 0, "new_best": False, "inc_before": run_best[0],
@@ -291,6 +311,7 @@ def oracle_move(self):
 
 _pm = HyperHeuristic.predictMove
 def predictMove(self, type="PSG3"):
+    if PAT and R11["stall"] >= PAT: R11["sentinels"] += 1; return (-1, -1, -1)
     if ORACLE is not None:
         tp = pt(); r, orec = oracle_move(self); A["uncharged"] += pt() - tp
         fell = r is None
@@ -400,6 +421,7 @@ def walk_move(self):
     return (la, la + L, int(mv))
 _lnr = HyperHeuristic.lowestNodeRandomMove
 def lowestNodeRandomMove(self):
+    if PAT and R11["stall"] >= PAT: R11["sentinels"] += 1; return (-1, -1, -1)
     t = pt(); r = walk_move(self) if WALK else _lnr(self); A["nocall_cpu"] += pt() - t; A["nocalls"] += 1
     ctx["after_jump"] = False; ctx["src"] = "nocall"; ctx["node_low"] = True
     if basins: basins[-1]["nocalls"] += 1
@@ -609,6 +631,22 @@ def predictBeam_min4(self, history, t):
 from beamHH import list_routes as list_routes_
 if MIN4: PV.VRPHeatmapModule.predictBeam = predictBeam_min4
 
+def predictBeam_rand(self, history, t):
+    """Round 11: beam without the heat map (uniform route choice, flat map); "eq" computes the row anyway."""
+    if RAND == "eq":
+        from inferance import E2E_heatmap_function
+        active = self.beamReadsActiveBasin(); data = history.sample(1 if active else None)
+        (_, heatmaps) = E2E_heatmap_function(data, model=self.E2E_model, device_ids=[self.device_id])
+        sol_id = np.argmin(history.get_cost(len(history) - 1))
+        heatmaps([int(data.n[:-1].sum() + sol_id)]); del heatmaps, data
+    pa = np.full((history.NUMBER_NODES, history.NUMBER_NODES), 0.5)
+    R11["rand_beams"] += 1
+    (d, tn, _, _) = cand_beam(self.beam, pa, t, 3, True)
+    if tn is None: R11["rand_fail"] += 1; return None
+    self.beam.solution.routes = list_routes_(tn); self.beam.solution.updateSolution()
+    return self.beam.solution
+if RAND: PV.VRPHeatmapModule.predictBeam = predictBeam_rand
+
 class Tr(HyperHeuristic):
     def stoppingCriteriaMet(self):
         if CAP: return self.iter >= CAP
@@ -632,7 +670,7 @@ rec = {"inst": INST, "type": PT, "seed": SEED, "budget": BUDGET, "arm": ARM, "it
        "best_key": float(alg.bestValue), "cost": float(alg.adapter.cost(best)), "feasible": bool(alg.adapter.is_feasible(best)),
        "cpu_total": pt(), "charged": charged(), "t_loop": t_start[0], "acct": A,
        "maxrss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2**20 if sys.platform == "darwin" else 2**10),
-       "B": bstate if BB is not None else None,
+       "B": bstate if BB is not None else None, "r11": R11,
        "decisions": decisions if CAP else None, "forks": forks, "min4": m4, "imp": imp, "basins": basins, "calls": calls}
 json.dump(rec, open(OUT + ".tmp", "w")); os.replace(OUT + ".tmp", OUT)   # atomic: a killed run leaves no output
 print(os.path.basename(OUT), alg.iter, len(basins), round(rec["cost"], 2), rec["feasible"])
