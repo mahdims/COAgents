@@ -15,6 +15,7 @@ sys.path.append(PARENTDIR)
 sys.path.append(path.join(PARENTDIR , "./model/"))
 from ALNSLocal import ALNSLocal
 from Algorithm import Algorithm
+
 from ParameterReader import ParameterReader
 from VRPSolution import Solution
 # This have issues in parallel environment
@@ -27,6 +28,10 @@ from distoryHH import destroy_edges, adj_matrix_to_routes, complete_solution,  r
 from problems.vrp import VRPAdapter, VRPHeatmapModule
 
 BASEDIR = path.dirname(path.dirname(path.abspath(__file__)))
+
+STUDENT_WEIGHTS = path.join("model", "weights", "move_student_vrp.npz")   # card 0020
+STUDENT_PROBLEMS = ("cvrp", "vrptw")   # the weights are trained on the routing move set only
+
 
 class HyperHeuristic(Algorithm):
     def __init__(self, instance : ParameterReader, model : th.nn.Module, modelE2E : th.nn.Module, problem_type : str, device_id : int = 0, verbose : bool = True,
@@ -104,6 +109,13 @@ class HyperHeuristic(Algorithm):
         # improved on its parent. After a failed move, take a random untried move on the
         # lowest-cost live solution instead (autoresearch card 0009). 0 gives the old behaviour.
         self.moveFreshOnly = 1
+        # Distilled student (model/student.py) used instead of the move network at improve sites:
+        # network calls after the first of a basin, warm-start basin excluded (autoresearch card 0020).
+        # On by default for cvrp/vrptw (owner decision, 2026-12-23); other problems ignore it. False/0/"" = off, the earlier behaviour; True/1 = the in-repo weights STUDENT_WEIGHTS; a string = a weights path,
+        # relative to the repository root unless absolute.
+        self.moveStudent = True
+        self.student = None
+        self.studentSite = False
         self.model     = model
         self.E2E_model = modelE2E
         self.problem_type = problem_type
@@ -272,7 +284,7 @@ class HyperHeuristic(Algorithm):
                         u_dim=sample.u_dim, v_dim=sample.v_dim,
                         u=sample.u[n0:].copy(), v=sample.v[n0 * l:].copy(), e=e,
                         i_ptr=None, n_arr=None, g_dst=None, m_bst=None, t=None)
-        o = model_inference([active,], self.model, device_ids=[self.device_id,])[0]
+        o = self.student(active) if self.studentSite else model_inference([active,], self.model, device_ids=[self.device_id,])[0]
         out = np.zeros(N + N * S, dtype=o.dtype)
         out[n0:n1] = o[: n1 - n0]
         out[N + n0 * S :] = o[n1 - n0 :]
@@ -504,6 +516,11 @@ class HyperHeuristic(Algorithm):
             self.stall = StallPolicy(self.adapter, self.stallPolicy, self.stallCandidates, self.stallFree, self.stallGate)
             self.stall.charge = self.stallCharge ; self.stall.top_k = self.stallTopK
         clockEveryIter = self.descendRootSweeps > 0 or self.stall is not None
+        if self.moveStudent and self.problem_type in STUDENT_PROBLEMS :
+            from student import Student
+            w = STUDENT_WEIGHTS if self.moveStudent is True or self.moveStudent in (1, "1", "true") else str(self.moveStudent)
+            self.student = Student(w if path.isabs(w) else path.join(path.dirname(path.dirname(path.abspath(__file__))), w))
+        basinStart = True
         while not self.stoppingCriteriaMet():
             self.iter += 1
             no_update += 1
@@ -548,6 +565,7 @@ class HyperHeuristic(Algorithm):
                             self.bestValue = self.history.get_cost(len(self.history) - 1)[last] ; self.bestRoute = self.history.get_route(len(self.history) - 1, last)
                     self.stall.new_basin()
                 no_update = float('inf') if noNetwork else 0
+                basinStart = True
                 no_jumps += 1
                 fresh = True
             # Hyper-heuristic agent
@@ -558,7 +576,10 @@ class HyperHeuristic(Algorithm):
                 elif self.moveFreshOnly and not fresh :
                     (local_area, predictedNode, predictedMove) = self.lowestNodeRandomMove()
                 else :
+                    self.studentSite = self.student is not None and no_jumps > 0 and not basinStart
                     (local_area, predictedNode, predictedMove) = self.predictMove(type="PSG2")
+                    self.studentSite = False
+                basinStart = False
                 if local_area == -1 and predictedNode == -1 and predictedMove == -1 :
                     # We are at the local minimum, no local steps around - force a jump
                     no_update = float('inf')
