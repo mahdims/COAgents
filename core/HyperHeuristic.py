@@ -108,9 +108,9 @@ class HyperHeuristic(Algorithm):
         self.moveFreshOnly = 1
         # Distilled student (model/student.py) used instead of the move network at improve sites:
         # network calls after the first of a basin, warm-start basin excluded (autoresearch card 0020).
-        # False/0/"" = off; True/1 = the in-repo weights STUDENT_WEIGHTS; a string = a weights path,
+        # On by default (owner decision, 2026-12-23). False/0/"" = off, the earlier behaviour; True/1 = the in-repo weights STUDENT_WEIGHTS; a string = a weights path,
         # relative to the repository root unless absolute.
-        self.moveStudent = False
+        self.moveStudent = True
         self.student = None
         self.studentSite = False
         self.model     = model
