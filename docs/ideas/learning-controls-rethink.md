@@ -291,7 +291,7 @@ is still no headroom at 100 customers, as on the other sites.
 
 ## 7. Points for Mahdi beside the choice of direction
 
-1. **Non-learned floors may win.** If `str-m`, `x-rand` or `gls` passes its frame line
+1. **Non-learned floors may win.** If `str`, `x-rand` or `gls` passes its frame line
    and the oracle adds nothing, the result is a better solver whose gain has no learned
    part. Under the rule to improve the learned modules and not drop them, such an arm is
    a bar and not a change to keep. Whether to keep it anyway would be your call.
